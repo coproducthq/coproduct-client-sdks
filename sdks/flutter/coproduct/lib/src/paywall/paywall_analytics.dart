@@ -80,6 +80,10 @@ abstract interface class FlowAnalytics {
     String? screenId,
   });
 
+  /// Notes the [version] read from [flowId]'s own document, so the flow's
+  /// events carry it when the snapshot does not list the flow
+  void noteFlowVersion(String flowId, int version);
+
   /// Notes that the flow asked to show [paywallId], so the paywall's events
   /// record that the user reached it from onboarding
   void notePaywallRequested(String paywallId);

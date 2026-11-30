@@ -205,6 +205,18 @@ void trackFlowEvent({
   screenId: screenId,
 );
 
+/// Notes the version read from an onboarding flow's own document, so its events
+/// carry it when the snapshot does not list the flow
+void noteFlowVersion({
+  required CoproductClientHandle client,
+  required String flowId,
+  required int version,
+}) => RustLib.instance.api.crateApiNoteFlowVersion(
+  client: client,
+  flowId: flowId,
+  version: version,
+);
+
 /// Notes that a paywall was requested, before it is presented
 void notePaywallRequested({
   required CoproductClientHandle client,

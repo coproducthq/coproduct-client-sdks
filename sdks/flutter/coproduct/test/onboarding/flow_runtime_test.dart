@@ -66,6 +66,10 @@ class FakeFlowAnalytics implements FlowAnalytics {
   void notePaywallRequested(String paywallId) => order.add('note:$paywallId');
 
   @override
+  void noteFlowVersion(String flowId, int version) =>
+      order.add('version:$flowId:$version');
+
+  @override
   void flush() => flushes++;
 
   final List<String> placementReads = [];
@@ -113,6 +117,10 @@ class ThrowingFlowAnalytics implements FlowAnalytics {
 
   @override
   void notePaywallRequested(String paywallId) =>
+      throw StateError('analytics down');
+
+  @override
+  void noteFlowVersion(String flowId, int version) =>
       throw StateError('analytics down');
 
   @override
@@ -470,6 +478,36 @@ void main() {
       );
     }
 
+    test('the flow document version is noted before flow_started', () {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+      final versioned = OnboardingFlowGraph.fromJson({
+        'startScreenId': 'welcome',
+        'version': 8,
+        'screens': [
+          {
+            'id': 'welcome',
+            'html': '<p>Hi</p>',
+            'transitions': [],
+            'defaultNext': {'type': 'complete'},
+          },
+        ],
+      });
+
+      runtime.buildShellHtml(graph: versioned, flowId: 'f-1');
+
+      expect(analytics.order, ['version:f-1:8', 'track:flow_started']);
+    });
+
+    test('a flow document without a version notes none', () {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+      expect(analytics.order, ['track:flow_started']);
+    });
+
     test('a track event outside the four is not reported', () async {
       final analytics = FakeFlowAnalytics();
       final runtime = runtimeWith(analytics);
@@ -567,6 +605,18 @@ void main() {
   });
 
   group('analytics failures', () {
+    test('a throwing noteFlowVersion is swallowed and reported', () {
+      final errors = <String>[];
+      final guarded = GuardedFlowAnalytics(
+        ThrowingFlowAnalytics(),
+        onError: errors.add,
+      );
+
+      expect(() => guarded.noteFlowVersion('f-1', 8), returnsNormally);
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('noteFlowVersion'));
+    });
+
     test('the flow still boots and the host callback still runs', () async {
       final shown = <String>[];
       final runtime = FlowRuntime(

@@ -277,6 +277,10 @@ final class _FrbFlowAnalytics implements FlowAnalytics {
   );
 
   @override
+  void noteFlowVersion(String flowId, int version) =>
+      frb.noteFlowVersion(client: _handle, flowId: flowId, version: version);
+
+  @override
   void notePaywallRequested(String paywallId) =>
       frb.notePaywallRequested(client: _handle, paywallId: paywallId);
 

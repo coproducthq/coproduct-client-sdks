@@ -470,6 +470,13 @@ pub fn track_flow_event(
     );
 }
 
+/// Notes the version read from an onboarding flow's own document, so its events
+/// carry it when the snapshot does not list the flow
+#[frb(sync)]
+pub fn note_flow_version(client: &CoproductClientHandle, flow_id: String, version: i32) {
+    client.inner.note_flow_version(&flow_id, i64::from(version));
+}
+
 /// Notes that a paywall was requested, before it is presented
 #[frb(sync)]
 pub fn note_paywall_requested(client: &CoproductClientHandle, paywall_id: String) {

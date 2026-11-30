@@ -572,6 +572,9 @@ final class InMemoryFlowAnalytics implements FlowAnalytics {
   }) => events.add(eventType);
 
   @override
+  void noteFlowVersion(String flowId, int version) {}
+
+  @override
   void notePaywallRequested(String paywallId) {}
 
   @override

@@ -69,4 +69,33 @@ void main() {
     expect(graph.screenById('welcome')?.id, 'welcome');
     expect(graph.screenById('missing'), isNull);
   });
+
+  group('version', () {
+    Map<String, dynamic> document(Object? version) => {
+      'startScreenId': 'welcome',
+      'version': ?version,
+      'screens': [
+        {
+          'id': 'welcome',
+          'html': '<p>Hi</p>',
+          'transitions': [],
+          'defaultNext': {'type': 'complete'},
+        },
+      ],
+    };
+
+    test('reads the flow document version', () {
+      expect(OnboardingFlowGraph.fromJson(document(8)).version, 8);
+    });
+
+    test('is null when the document carries none', () {
+      expect(OnboardingFlowGraph.fromJson(document(null)).version, isNull);
+    });
+
+    test('ignores a negative or non-integer version', () {
+      expect(OnboardingFlowGraph.fromJson(document(-1)).version, isNull);
+      expect(OnboardingFlowGraph.fromJson(document('8')).version, isNull);
+      expect(OnboardingFlowGraph.fromJson(document(8.5)).version, isNull);
+    });
+  });
 }

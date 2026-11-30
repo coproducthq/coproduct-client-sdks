@@ -97,6 +97,14 @@ final class GuardedFlowAnalytics implements FlowAnalytics {
   );
 
   @override
+  void noteFlowVersion(String flowId, int version) => _guard(
+    _onError,
+    'noteFlowVersion',
+    () => _inner.noteFlowVersion(flowId, version),
+    null,
+  );
+
+  @override
   void notePaywallRequested(String paywallId) => _guard(
     _onError,
     'notePaywallRequested',

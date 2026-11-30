@@ -126,6 +126,10 @@ class FlowRuntime {
     String platformScriptJs = '',
   }) {
     _reportedFlowId = flowId;
+    // Noted on every load and before flow_started, so each event of the run
+    // carries the version even when the snapshot does not list the flow
+    final version = graph.version;
+    if (version != null) analytics?.noteFlowVersion(flowId, version);
     if (!_started) {
       _started = true;
       _report('flow_started');
