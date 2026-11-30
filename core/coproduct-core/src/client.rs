@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parking_lot::Mutex;
 use time::OffsetDateTime;
 
+use crate::analytics::answers::{MAX_OPTION_IDS, choice_options, is_option_id};
 use crate::analytics::assignment::AssignmentLog;
 use crate::analytics::buffer::{EventBuffer, MAX_BUFFERED_EVENTS};
 use crate::analytics::collector::{EventCollector, FlushOutcome, FlushTarget};
@@ -2054,6 +2055,63 @@ impl CoproductClient {
         event.flow_version = flow_id.and_then(|id| self.flow_version(id));
         event.screen_id = screen_id.and_then(bounded);
         self.analytics.track(event);
+    }
+
+    /// Record the choices a user made on one onboarding screen as
+    /// `answer_selected`, one event per question. A value travels only when the
+    /// screen's HTML authors it as a choice option for that question, so typed
+    /// text never leaves the device. The event carries no user, session or
+    /// device field
+    pub fn track_flow_answers(
+        &self,
+        flow_id: &str,
+        screen_id: &str,
+        screen_html: &str,
+        answers: &HashMap<String, Vec<String>>,
+    ) {
+        if self.is_shutdown() || !self.analytics.is_enabled() {
+            return;
+        }
+        let (Some(flow), Some(screen)) = (bounded(flow_id), bounded(screen_id)) else {
+            return;
+        };
+        let Some(flow_version) = self.flow_version(flow_id) else {
+            return;
+        };
+        let variation_key = self
+            .analytics
+            .assignments()
+            .flow_variation(flow_id)
+            .and_then(|key| bounded(&key))
+            .unwrap_or_else(|| DEFAULT_VARIATION_KEY.to_string());
+        let options = choice_options(screen_html);
+        let mut keys: Vec<&String> = answers.keys().collect();
+        keys.sort();
+        for key in keys {
+            let Some(authored) = options.get(key) else {
+                continue;
+            };
+            let mut option_ids: Vec<String> = Vec::new();
+            for value in &answers[key] {
+                if option_ids.len() < MAX_OPTION_IDS
+                    && authored.contains(value)
+                    && is_option_id(value)
+                    && !option_ids.contains(value)
+                {
+                    option_ids.push(value.clone());
+                }
+            }
+            if option_ids.is_empty() {
+                continue;
+            }
+            let mut event = SdkEvent::new(event_type::ANSWER_SELECTED, "");
+            event.flow_id = Some(flow.clone());
+            event.flow_version = Some(flow_version);
+            event.variation_key = Some(variation_key.clone());
+            event.screen_id = Some(screen.clone());
+            event.option_ids = Some(option_ids);
+            self.analytics.track(event);
+        }
     }
 
     /// Note that onboarding asked the host to show this paywall, so the next

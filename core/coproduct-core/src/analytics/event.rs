@@ -88,6 +88,8 @@ pub struct SdkEvent {
     pub event_id: String,
     pub event_type: String,
     pub occurred_at: String,
+    /// Empty on `answer_selected`, which carries no identity, and then omitted
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub anonymous_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
@@ -149,6 +151,8 @@ pub struct SdkEvent {
     pub transaction_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub properties: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option_ids: Option<Vec<String>>,
 }
 
 impl SdkEvent {
