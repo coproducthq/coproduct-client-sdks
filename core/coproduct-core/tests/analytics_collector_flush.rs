@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use coproduct_core::analytics::buffer::EventBuffer;
@@ -9,6 +11,7 @@ use coproduct_core::analytics::event::{SdkEvent, event_type};
 use coproduct_core::transport::{
     HttpHeader, HttpMethod, HttpRequest, HttpResponse, Transport, TransportError,
 };
+use futures::channel::oneshot;
 use parking_lot::Mutex;
 use tempfile::TempDir;
 
@@ -68,7 +71,82 @@ impl Transport for RecordingTransport {
     }
 }
 
-fn target(transport: Arc<RecordingTransport>) -> FlushTarget {
+/// A transport that holds every request open until the test releases it, so a
+/// test can act while a flush is waiting on the server
+#[derive(Default)]
+struct GatedTransport {
+    requests: Mutex<Vec<HttpRequest>>,
+    gates: Mutex<Vec<Option<oneshot::Sender<()>>>>,
+}
+
+impl std::fmt::Debug for GatedTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GatedTransport").finish_non_exhaustive()
+    }
+}
+
+impl GatedTransport {
+    fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Wait until `count` requests have reached the server
+    async fn wait_for_requests(&self, count: usize) {
+        let reached = async {
+            while self.requests.lock().len() < count {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), reached)
+            .await
+            .unwrap_or_else(|_| panic!("request {count} never reached the server"));
+    }
+
+    /// Let the request at `index` complete with `202`
+    fn release(&self, index: usize) {
+        if let Some(gate) = self.gates.lock()[index].take() {
+            let _ = gate.send(());
+        }
+    }
+
+    /// The ids of every event sent, in request order
+    fn sent_ids(&self) -> Vec<String> {
+        sent_ids(&self.requests.lock())
+    }
+}
+
+#[async_trait]
+impl Transport for GatedTransport {
+    async fn request(&self, req: HttpRequest) -> Result<HttpResponse, TransportError> {
+        let (release, released) = oneshot::channel();
+        self.gates.lock().push(Some(release));
+        self.requests.lock().push(req);
+        let _ = released.await;
+        Ok(HttpResponse {
+            status: 202,
+            body: Vec::new(),
+            headers: Vec::new(),
+        })
+    }
+}
+
+fn sent_ids(requests: &[HttpRequest]) -> Vec<String> {
+    requests
+        .iter()
+        .flat_map(|request| {
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            body["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["event_id"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn target(transport: Arc<dyn Transport>) -> FlushTarget {
     FlushTarget {
         endpoint: "https://sdk.example.test/".to_string(),
         sdk_key: "cpk_mob_rsttestaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
@@ -361,4 +439,137 @@ async fn an_empty_buffer_is_idle() {
         c.flush(&target(RecordingTransport::new(200))).await,
         FlushOutcome::Idle
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_flush_that_finds_another_running_has_its_events_sent_by_the_running_flush() {
+    let c = collector();
+    // Four full batches, so the running flush reaches its request cap
+    for _ in 0..200 {
+        c.track(event(event_type::SCREEN_VIEWED));
+    }
+    let transport = GatedTransport::new();
+    let flush_target = target(transport.clone());
+    let late = event(event_type::PAYWALL_CLOSED);
+    let late_id = late.event_id.clone();
+    let driver = async {
+        for index in 0..3 {
+            transport.wait_for_requests(index + 1).await;
+            transport.release(index);
+        }
+        transport.wait_for_requests(4).await;
+        // While the last request under the cap is out, another caller records
+        // an event and asks for a flush
+        c.track(late);
+        assert_eq!(c.flush(&flush_target).await, FlushOutcome::AlreadyRunning);
+        transport.release(3);
+        transport.wait_for_requests(5).await;
+        transport.release(4);
+    };
+    let (outcome, ()) = tokio::join!(c.flush(&flush_target), driver);
+    assert_eq!(outcome, FlushOutcome::Sent { events: 201 });
+    assert_eq!(c.pending(), 0);
+    assert_eq!(transport.sent_ids().last(), Some(&late_id));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_event_tracked_during_the_final_post_is_sent_without_any_further_call() {
+    let c = collector();
+    c.track(event(event_type::PAYWALL_CLOSED));
+    let transport = GatedTransport::new();
+    let flush_target = target(transport.clone());
+    let late = event(event_type::SCREEN_VIEWED);
+    let late_id = late.event_id.clone();
+    let driver = async {
+        transport.wait_for_requests(1).await;
+        c.track(late);
+        transport.release(0);
+        transport.wait_for_requests(2).await;
+        transport.release(1);
+    };
+    let (outcome, ()) = tokio::join!(c.flush(&flush_target), driver);
+    assert_eq!(outcome, FlushOutcome::Sent { events: 2 });
+    assert_eq!(c.pending(), 0);
+    assert_eq!(transport.sent_ids().last(), Some(&late_id));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_terminal_event_tracked_during_a_flush_keeps_its_send_now_trigger() {
+    let c = collector();
+    // Due by count, not by a terminal event, and enough to reach the request cap
+    for _ in 0..200 {
+        c.track(event(event_type::SCREEN_VIEWED));
+    }
+    let transport = GatedTransport::new();
+    let flush_target = target(transport.clone());
+    let driver = async {
+        for index in 0..3 {
+            transport.wait_for_requests(index + 1).await;
+            transport.release(index);
+        }
+        transport.wait_for_requests(4).await;
+        c.track(event(event_type::PAYWALL_CLOSED));
+        transport.release(3);
+    };
+    let (outcome, ()) = tokio::join!(c.flush(&flush_target), driver);
+    assert_eq!(outcome, FlushOutcome::Sent { events: 200 });
+    assert_eq!(c.pending(), 1);
+    // The terminal event alone still makes the next flush due
+    assert_eq!(
+        c.flush(&target(RecordingTransport::new(202))).await,
+        FlushOutcome::Sent { events: 1 }
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn two_concurrent_flushes_never_send_the_same_event_twice() {
+    let c = collector();
+    c.track(event(event_type::PAYWALL_CLOSED));
+    let transport = GatedTransport::new();
+    let flush_target = target(transport.clone());
+    let driver = async {
+        transport.wait_for_requests(1).await;
+        c.track(event(event_type::PURCHASE_RESULT));
+        assert_eq!(c.flush(&flush_target).await, FlushOutcome::AlreadyRunning);
+        transport.release(0);
+        transport.wait_for_requests(2).await;
+        transport.release(1);
+    };
+    let (outcome, ()) = tokio::join!(c.flush(&flush_target), driver);
+    assert_eq!(outcome, FlushOutcome::Sent { events: 2 });
+    let ids = transport.sent_ids();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 2);
+}
+
+/// Races a terminal event and its flush against a flush that is finishing, on
+/// two threads, many times. Whichever side wins, every event is sent exactly
+/// once and nothing waits once both calls return
+#[test]
+fn an_event_tracked_as_a_flush_finishes_is_sent_exactly_once() {
+    for round in 0..5_000 {
+        let c = collector();
+        c.track(event(event_type::PAYWALL_CLOSED));
+        let transport = RecordingTransport::new(202);
+        let flush_target = target(transport.clone());
+        let start = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                futures::executor::block_on(c.flush(&flush_target));
+            });
+            scope.spawn(|| {
+                start.wait();
+                for _ in 0..(round % 200) {
+                    std::hint::spin_loop();
+                }
+                c.track(event(event_type::PAYWALL_CLOSED));
+                futures::executor::block_on(c.flush(&flush_target));
+            });
+        });
+        let ids = sent_ids(&transport.requests.lock());
+        assert_eq!(c.pending(), 0, "round {round} left an event waiting");
+        assert_eq!(ids.len(), 2, "round {round}");
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 2, "round {round}");
+    }
 }

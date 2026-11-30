@@ -61,12 +61,23 @@ pub enum FlushOutcome {
     Rejected,
 }
 
+/// Releases the right to send when a flush pass ends, including when the
+/// flush future is dropped mid-request
 struct InFlight<'a>(&'a AtomicBool);
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.0.store(false, Ordering::SeqCst);
     }
+}
+
+/// What makes waiting events due before the count threshold. One lock covers
+/// these and every buffer write that changes them, so a flush that clears them
+/// after emptying the buffer cannot erase what a concurrent `track` just set
+#[derive(Debug, Default)]
+struct DueTrigger {
+    send_now: bool,
+    oldest_enqueued: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -74,8 +85,10 @@ pub struct EventCollector {
     enabled: AtomicBool,
     buffer: EventBuffer,
     in_flight: AtomicBool,
-    send_now: AtomicBool,
-    oldest_enqueued: Mutex<Option<Instant>>,
+    /// Set by a flush that found another running, so the running flush checks
+    /// the buffer once more before it finishes
+    rerun: AtomicBool,
+    trigger: Mutex<DueTrigger>,
     backoff_until: Mutex<Option<Instant>>,
     paywall_entries: Mutex<HashMap<String, Instant>>,
     assignments: AssignmentLog,
@@ -93,8 +106,11 @@ impl EventCollector {
             enabled: AtomicBool::new(enabled),
             buffer,
             in_flight: AtomicBool::new(false),
-            send_now: AtomicBool::new(send_now),
-            oldest_enqueued: Mutex::new(None),
+            rerun: AtomicBool::new(false),
+            trigger: Mutex::new(DueTrigger {
+                send_now,
+                oldest_enqueued: None,
+            }),
             backoff_until: Mutex::new(None),
             paywall_entries: Mutex::new(HashMap::new()),
             assignments: AssignmentLog::in_memory(),
@@ -125,10 +141,11 @@ impl EventCollector {
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Release);
         if !enabled {
+            let mut trigger = self.trigger.lock();
             self.buffer.clear();
             self.assignments.forget_logged();
-            self.send_now.store(false, Ordering::Release);
-            *self.oldest_enqueued.lock() = None;
+            *trigger = DueTrigger::default();
+            drop(trigger);
             *self.backoff_until.lock() = None;
         }
     }
@@ -146,10 +163,11 @@ impl EventCollector {
             }
         }
         let terminal = event_type::TERMINAL_EVENTS.contains(&event.event_type.as_str());
+        let mut trigger = self.trigger.lock();
         self.buffer.push(event);
-        self.oldest_enqueued.lock().get_or_insert_with(Instant::now);
+        trigger.oldest_enqueued.get_or_insert_with(Instant::now);
         if terminal {
-            self.send_now.store(true, Ordering::Release);
+            trigger.send_now = true;
         }
     }
 
@@ -173,11 +191,11 @@ impl EventCollector {
     }
 
     fn due(&self) -> bool {
-        self.send_now.load(Ordering::Acquire)
+        let trigger = self.trigger.lock();
+        trigger.send_now
             || self.buffer.len() >= FLUSH_THRESHOLD
-            || self
+            || trigger
                 .oldest_enqueued
-                .lock()
                 .is_some_and(|at| at.elapsed() >= FLUSH_AGE)
     }
 
@@ -213,25 +231,65 @@ impl EventCollector {
         batch
     }
 
+    /// Send waiting events when a flush is due. A call that finds another flush
+    /// running returns `AlreadyRunning` and asks the running flush to check the
+    /// buffer once more before it finishes, so what that caller recorded is not
+    /// left waiting for a later call
     pub async fn flush(&self, target: &FlushTarget) -> FlushOutcome {
-        if !self.is_enabled() {
-            return FlushOutcome::Disabled;
+        if let Some(outcome) = self.hold() {
+            return outcome;
         }
-        if self.buffer.is_empty() {
-            return FlushOutcome::Idle;
-        }
-        if self.backing_off() {
-            return FlushOutcome::BackingOff;
-        }
-        if !self.due() {
-            return FlushOutcome::NotDue;
-        }
-        if self.in_flight.swap(true, Ordering::AcqRel) {
+        // Ask before trying to take the run. A running flush releases the run
+        // before it reads the request, so either it sees this request or this
+        // call takes the run itself
+        self.rerun.store(true, Ordering::SeqCst);
+        if self.in_flight.swap(true, Ordering::SeqCst) {
             return FlushOutcome::AlreadyRunning;
         }
-        let _guard = InFlight(&self.in_flight);
-
         let mut accepted = 0;
+        loop {
+            // This pass serves every request made so far
+            self.rerun.store(false, Ordering::SeqCst);
+            let stopped = {
+                let _guard = InFlight(&self.in_flight);
+                self.send_pass(target, &mut accepted).await
+            };
+            if let Some(outcome) = stopped {
+                return outcome;
+            }
+            // Another pass runs only for a caller that asked during this one, and
+            // only while the buffer is due and no back-off holds, each pass under
+            // its own request cap, so the loop cannot spin on its own
+            if !self.rerun.load(Ordering::SeqCst) || self.hold().is_some() {
+                return FlushOutcome::Sent { events: accepted };
+            }
+            if self.in_flight.swap(true, Ordering::SeqCst) {
+                // A newer flush took the run and serves the request
+                return FlushOutcome::Sent { events: accepted };
+            }
+        }
+    }
+
+    /// Why a flush would send nothing, checked in order: collection off,
+    /// nothing waiting, a back-off holding, no trigger fired. `None` when a
+    /// flush should send
+    fn hold(&self) -> Option<FlushOutcome> {
+        if !self.is_enabled() {
+            Some(FlushOutcome::Disabled)
+        } else if self.buffer.is_empty() {
+            Some(FlushOutcome::Idle)
+        } else if self.backing_off() {
+            Some(FlushOutcome::BackingOff)
+        } else if !self.due() {
+            Some(FlushOutcome::NotDue)
+        } else {
+            None
+        }
+    }
+
+    /// Send up to `MAX_BATCHES_PER_FLUSH` batches, adding accepted events to
+    /// `accepted`. `Some` ends the flush with that outcome
+    async fn send_pass(&self, target: &FlushTarget, accepted: &mut usize) -> Option<FlushOutcome> {
         for _ in 0..MAX_BATCHES_PER_FLUSH {
             let batch = self.next_batch();
             if batch.is_empty() {
@@ -239,13 +297,13 @@ impl EventCollector {
             }
             let Some(response) = send_batch(target, &batch).await else {
                 self.back_off(RETRY_BACKOFF);
-                return FlushOutcome::Retry;
+                return Some(FlushOutcome::Retry);
             };
             match response.status {
                 200..=299 => {
                     // The server's own verdict per event. A rejected event is
                     // dropped with the rest of the batch and never resent
-                    accepted += batch.len() - rejected_count(&response.body, batch.len());
+                    *accepted += batch.len() - rejected_count(&response.body, batch.len());
                     self.remove(&batch);
                 }
                 // The server will never accept this batch. Dropping it keeps one
@@ -254,7 +312,7 @@ impl EventCollector {
                 401 | 403 => {
                     self.remove(&batch);
                     self.back_off(AUTH_BACKOFF);
-                    return FlushOutcome::Rejected;
+                    return Some(FlushOutcome::Rejected);
                 }
                 429 => {
                     let wait = response
@@ -262,19 +320,19 @@ impl EventCollector {
                         .unwrap_or(DEFAULT_RATE_LIMIT_BACKOFF)
                         .min(MAX_RETRY_AFTER);
                     self.back_off(wait);
-                    return FlushOutcome::Retry;
+                    return Some(FlushOutcome::Retry);
                 }
                 _ => {
                     self.back_off(RETRY_BACKOFF);
-                    return FlushOutcome::Retry;
+                    return Some(FlushOutcome::Retry);
                 }
             }
         }
+        let mut trigger = self.trigger.lock();
         if self.buffer.is_empty() {
-            self.send_now.store(false, Ordering::Release);
-            *self.oldest_enqueued.lock() = None;
+            *trigger = DueTrigger::default();
         }
-        FlushOutcome::Sent { events: accepted }
+        None
     }
 
     fn remove(&self, batch: &[SdkEvent]) {
