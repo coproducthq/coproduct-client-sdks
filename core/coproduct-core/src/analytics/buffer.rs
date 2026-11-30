@@ -28,20 +28,26 @@ impl EventBuffer {
         }
     }
 
-    /// Load the file at `path`, skipping any line that does not parse, and keep
-    /// only the newest `max` events
+    /// Load the file at `path`, one line at a time, skipping any line that is not
+    /// valid UTF-8 or does not parse, and keep only the newest `max` events
     pub fn open(path: PathBuf, max: usize) -> Self {
         let mut skipped = false;
-        let mut events: VecDeque<SdkEvent> = match std::fs::read_to_string(&path) {
-            Ok(text) => text
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .filter_map(|line| {
-                    let parsed = serde_json::from_str::<SdkEvent>(line).ok();
-                    skipped |= parsed.is_none();
-                    parsed
-                })
-                .collect(),
+        let mut events: VecDeque<SdkEvent> = match std::fs::read(&path) {
+            Ok(bytes) => {
+                // A last line without its newline would fuse with the next append
+                skipped = bytes.last().is_some_and(|last| *last != b'\n');
+                bytes
+                    .split(|byte| *byte == b'\n')
+                    .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+                    .filter_map(|line| {
+                        let parsed = std::str::from_utf8(line)
+                            .ok()
+                            .and_then(|text| serde_json::from_str::<SdkEvent>(text).ok());
+                        skipped |= parsed.is_none();
+                        parsed
+                    })
+                    .collect()
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => VecDeque::new(),
             Err(error) => {
                 tracing::warn!(%error, "event buffer read failed, starting empty");
@@ -59,8 +65,8 @@ impl EventBuffer {
             events: Mutex::new(events),
         };
         if skipped || trimmed {
-            // A torn line has no trailing newline, so the next append would
-            // fuse with it and lose a good event. Rewriting drops it
+            // A torn or unterminated last line would fuse with the next append
+            // and lose a good event. Rewriting leaves only whole lines
             buffer.rewrite(&buffer.events.lock());
         }
         buffer
