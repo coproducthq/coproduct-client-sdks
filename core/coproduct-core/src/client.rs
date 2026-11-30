@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parking_lot::Mutex;
 use time::OffsetDateTime;
 
+use crate::analytics::assignment::AssignmentLog;
 use crate::analytics::buffer::{EventBuffer, MAX_BUFFERED_EVENTS};
 use crate::analytics::collector::{EventCollector, FlushOutcome, FlushTarget};
 use crate::analytics::event::{
@@ -280,21 +281,23 @@ impl CoproductClient {
         // provider starts Ready when a cached snapshot pre-warmed the slot and
         // NotReady otherwise, and reads serve the cache or developer defaults
         // until the first successful poll lands and transitions the state
-        let analytics_buffer = if cache_dir.is_empty() {
-            EventBuffer::in_memory(MAX_BUFFERED_EVENTS)
-        } else {
-            EventBuffer::open(
-                std::path::PathBuf::from(&cache_dir)
-                    .join("coproduct")
-                    .join(crate::cache::key_scope(&sdk_key))
-                    .join("events.ndjson"),
-                MAX_BUFFERED_EVENTS,
-            )
+        let analytics_dir = (!cache_dir.is_empty()).then(|| {
+            std::path::PathBuf::from(&cache_dir)
+                .join("coproduct")
+                .join(crate::cache::key_scope(&sdk_key))
+        });
+        let analytics_buffer = match &analytics_dir {
+            Some(dir) => EventBuffer::open(dir.join("events.ndjson"), MAX_BUFFERED_EVENTS),
+            None => EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
         };
-        let analytics = Arc::new(EventCollector::new(
-            config.analytics_enabled,
-            analytics_buffer,
-        ));
+        let assignment_log = match &analytics_dir {
+            Some(dir) => AssignmentLog::open(dir.join("assignments.json")),
+            None => AssignmentLog::in_memory(),
+        };
+        let analytics = Arc::new(
+            EventCollector::new(config.analytics_enabled, analytics_buffer)
+                .with_assignment_log(assignment_log),
+        );
         Ok(Arc::new(CoproductClient {
             observers: ObserverRegistry::new(),
             coordinator: TransitionCoordinator::new(),
@@ -1126,6 +1129,7 @@ impl CoproductClient {
             let ctx = ctx.with_value(FlagValue::String(value.clone()));
             fire_terminal_stages(&self.hooks, ctx, meta.error_code);
         }
+        self.log_assignment_if_placement(&key);
         self.emit_event(
             key,
             FlagType::String,
@@ -1409,6 +1413,7 @@ impl CoproductClient {
             let ctx = ctx.with_value(FlagValue::String(details.value.clone()));
             fire_terminal_stages(&self.hooks, ctx, meta.error_code);
         }
+        self.log_assignment_if_placement(&key);
         self.emit_event(
             key,
             FlagType::String,
@@ -2067,7 +2072,14 @@ impl CoproductClient {
         placement_flag: Option<&str>,
     ) -> PaywallPresentation {
         let (variation_key, experiment_id) = match placement_flag {
-            Some(flag) => self.placement_variant(flag),
+            Some(flag) => {
+                let (variation_key, experiment_id) = self.placement_variant(flag);
+                if self.analytics.is_enabled() {
+                    self.analytics.assignments().note_placement(flag);
+                }
+                self.log_assignment(flag, &variation_key, experiment_id.clone());
+                (variation_key, experiment_id)
+            }
             None => (DEFAULT_VARIATION_KEY.to_string(), None),
         };
         let presentation = PaywallPresentation {
@@ -2180,6 +2192,64 @@ impl CoproductClient {
             .and_then(|id| uuid::Uuid::parse_str(&id).ok())
             .map(|id| id.to_string());
         (variation, experiment_id)
+    }
+
+    /// Note that the host read `flag_key` to choose the onboarding flow or
+    /// paywall it shows. The flag joins the placement flags this install
+    /// remembers, so every later host read of it logs too, and this read logs
+    /// `assignment` once per snapshot version. When the flag serves a flow, the
+    /// flow's answers carry the variation that served it
+    pub fn note_placement_read(&self, flag_key: &str) {
+        if self.is_shutdown() || bounded(flag_key).is_none() {
+            return;
+        }
+        self.analytics.assignments().note_placement(flag_key);
+        let (variation_key, experiment_id) = self.placement_variant(flag_key);
+        let (details, _meta) = self.resolve_string_details(flag_key, String::new());
+        if details.error_code.is_none() && !details.value.is_empty() {
+            self.analytics
+                .assignments()
+                .link_flow(&details.value, &variation_key);
+        }
+        self.log_assignment(flag_key, &variation_key, experiment_id);
+    }
+
+    /// Log `assignment` for a host read of a flag a placement read named
+    fn log_assignment_if_placement(&self, flag_key: &str) {
+        if !self.analytics.is_enabled() || !self.analytics.assignments().is_placement(flag_key) {
+            return;
+        }
+        let (variation_key, experiment_id) = self.placement_variant(flag_key);
+        self.log_assignment(flag_key, &variation_key, experiment_id);
+    }
+
+    /// Queue `assignment` unless this install already sent it for this flag,
+    /// variation and snapshot version. Nothing is logged without a snapshot,
+    /// because the read served the caller's default and not an arm
+    fn log_assignment(&self, flag_key: &str, variation_key: &str, experiment_id: Option<String>) {
+        if self.is_shutdown() || !self.analytics.is_enabled() {
+            return;
+        }
+        let Some(snapshot) = self.current_snapshot() else {
+            return;
+        };
+        let Some(placement_flag) = bounded(flag_key) else {
+            return;
+        };
+        let anonymous_id = self.identity.lock().original_anonymous_id().to_string();
+        if !self.analytics.assignments().first_assignment(
+            snapshot.version,
+            &anonymous_id,
+            &placement_flag,
+            variation_key,
+        ) {
+            return;
+        }
+        let mut event = self.stamped(event_type::ASSIGNMENT);
+        event.placement_flag = Some(placement_flag);
+        event.variation_key = bounded(variation_key);
+        event.experiment_id = experiment_id;
+        self.analytics.track(event);
     }
 
     /// A new event stamped with this install's identity and device context

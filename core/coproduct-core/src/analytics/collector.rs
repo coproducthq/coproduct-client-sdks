@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::Deserialize;
 
+use super::assignment::AssignmentLog;
 use super::buffer::EventBuffer;
 use super::event::{EVENT_SCHEMA_VERSION, EventBatch, MAX_EVENT_BYTES, SdkEvent, event_type};
 use crate::transport::{HttpHeader, HttpMethod, HttpRequest, Transport};
@@ -77,6 +78,7 @@ pub struct EventCollector {
     oldest_enqueued: Mutex<Option<Instant>>,
     backoff_until: Mutex<Option<Instant>>,
     paywall_entries: Mutex<HashMap<String, Instant>>,
+    assignments: AssignmentLog,
 }
 
 impl EventCollector {
@@ -95,7 +97,23 @@ impl EventCollector {
             oldest_enqueued: Mutex::new(None),
             backoff_until: Mutex::new(None),
             paywall_entries: Mutex::new(HashMap::new()),
+            assignments: AssignmentLog::in_memory(),
         }
+    }
+
+    /// Use `log` for placement flags and sent assignments. A disabled collector
+    /// forgets the sent assignments `log` holds, because it emptied the buffer
+    /// that held those events
+    pub fn with_assignment_log(mut self, log: AssignmentLog) -> Self {
+        if !self.is_enabled() {
+            log.forget_logged();
+        }
+        self.assignments = log;
+        self
+    }
+
+    pub fn assignments(&self) -> &AssignmentLog {
+        &self.assignments
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -108,6 +126,7 @@ impl EventCollector {
         self.enabled.store(enabled, Ordering::Release);
         if !enabled {
             self.buffer.clear();
+            self.assignments.forget_logged();
             self.send_now.store(false, Ordering::Release);
             *self.oldest_enqueued.lock() = None;
             *self.backoff_until.lock() = None;

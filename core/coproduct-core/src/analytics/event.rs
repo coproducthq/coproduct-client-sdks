@@ -53,6 +53,8 @@ pub mod event_type {
     pub const PURCHASE_RESULT: &str = "purchase_result";
     pub const PAYWALL_CLOSED: &str = "paywall_closed";
     pub const IDENTIFY: &str = "identify";
+    pub const ASSIGNMENT: &str = "assignment";
+    pub const ANSWER_SELECTED: &str = "answer_selected";
 
     pub const FLOW_EVENTS: &[&str] = &[
         FLOW_STARTED,
