@@ -83,6 +83,9 @@ struct DueTrigger {
 #[derive(Debug)]
 pub struct EventCollector {
     enabled: AtomicBool,
+    /// Set when the owning client shuts down. A replacement client opens the
+    /// same event file, so a closed collector never writes the buffer again
+    closed: AtomicBool,
     buffer: EventBuffer,
     in_flight: AtomicBool,
     /// Set by a flush that found another running, so the running flush checks
@@ -104,6 +107,7 @@ impl EventCollector {
         let send_now = enabled && !buffer.is_empty();
         Self {
             enabled: AtomicBool::new(enabled),
+            closed: AtomicBool::new(false),
             buffer,
             in_flight: AtomicBool::new(false),
             rerun: AtomicBool::new(false),
@@ -136,9 +140,22 @@ impl EventCollector {
         self.enabled.load(Ordering::Acquire)
     }
 
+    /// Stop every later write to the buffer and every later flush. Called when
+    /// the owning client shuts down
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
     /// Turn collection on or off. Off empties the buffer, so nothing waits for a
-    /// consent the user has not given
+    /// consent the user has not given. A closed collector ignores this
     pub fn set_enabled(&self, enabled: bool) {
+        if self.is_closed() {
+            return;
+        }
         self.enabled.store(enabled, Ordering::Release);
         if !enabled {
             let mut trigger = self.trigger.lock();
@@ -152,7 +169,7 @@ impl EventCollector {
 
     /// Queue an event. An event the server would refuse for its size is dropped
     pub fn track(&self, event: SdkEvent) {
-        if !self.is_enabled() {
+        if !self.is_enabled() || self.is_closed() {
             return;
         }
         match serde_json::to_vec(&event) {
@@ -274,7 +291,7 @@ impl EventCollector {
     /// nothing waiting, a back-off holding, no trigger fired. `None` when a
     /// flush should send
     fn hold(&self) -> Option<FlushOutcome> {
-        if !self.is_enabled() {
+        if !self.is_enabled() || self.is_closed() {
             Some(FlushOutcome::Disabled)
         } else if self.buffer.is_empty() {
             Some(FlushOutcome::Idle)
@@ -336,6 +353,9 @@ impl EventCollector {
     }
 
     fn remove(&self, batch: &[SdkEvent]) {
+        if self.is_closed() {
+            return;
+        }
         let ids: HashSet<String> = batch.iter().map(|e| e.event_id.clone()).collect();
         self.buffer.remove(&ids);
     }

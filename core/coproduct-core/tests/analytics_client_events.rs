@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use coproduct_core::analytics::buffer::EventBuffer;
 use coproduct_core::analytics::collector::FlushOutcome;
 use coproduct_core::client::{CoproductClient, PaywallEventDetail};
 use coproduct_core::config::CoproductConfig;
@@ -557,4 +558,40 @@ async fn a_paywall_event_type_outside_the_four_is_ignored() {
     );
     client.flush_events().await;
     assert_eq!(sent_events(&transport).len(), 2);
+}
+
+async fn client_in(dir: &TempDir) -> Arc<CoproductClient> {
+    CoproductClient::initialize(
+        KEY.to_string(),
+        "coproduct-ios/9.9.9".to_string(),
+        CoproductConfig::default(),
+        dir.path().to_string_lossy().into_owned(),
+        Arc::new(RecordingTransport::default()),
+        Arc::new(MemoryStore::default()),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_shut_down_client_leaves_the_events_of_the_client_that_replaced_it() {
+    let dir = TempDir::new().unwrap();
+    let old = client_in(&dir).await;
+    old.shutdown().await;
+    // The replacement shares the old client's event file
+    let file = dir
+        .path()
+        .join("coproduct")
+        .join(coproduct_core::cache::key_scope(KEY))
+        .join("events.ndjson");
+    let new = client_in(&dir).await;
+    let session = new.begin_flow_session();
+    new.track_flow_event("flow_started", &session, Some("flow_1"), None);
+    new.track_flow_event("screen_viewed", &session, Some("flow_1"), Some("s1"));
+    assert_eq!(EventBuffer::open(file.clone(), 1_000).len(), 2);
+
+    old.set_analytics_enabled(false);
+
+    assert_eq!(EventBuffer::open(file, 1_000).len(), 2);
+    new.shutdown().await;
 }

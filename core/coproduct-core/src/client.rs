@@ -536,6 +536,9 @@ impl CoproductClient {
                 // A repeated shutdown is a no-op and allocates no revision
                 return None;
             }
+            // A replacement client opens the same event file, so this client
+            // stops writing it
+            self.analytics.close();
             Some(self.observers.take_all())
         });
         let Some((_revision, ended)) = committed else {
@@ -2025,6 +2028,9 @@ const DEFAULT_VARIATION_KEY: &str = "default";
 impl CoproductClient {
     /// Turn analytics collection on or off. Off empties what was waiting to send
     pub fn set_analytics_enabled(&self, enabled: bool) {
+        if self.is_shutdown() {
+            return;
+        }
         self.analytics.set_enabled(enabled);
     }
 
