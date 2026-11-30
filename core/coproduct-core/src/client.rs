@@ -80,6 +80,9 @@ const REDACTED_KEY_PREFIX: &str = "(redacted)";
 const DEFAULT_ENDPOINT: &str = "https://sdk.coproduct.app";
 /// Consecutive poll failures before the provider moves from Retrying to Stale
 const RETRY_BUDGET: u32 = 5;
+/// How many flows' noted versions the client remembers. The oldest note goes
+/// first when a new flow arrives at the limit
+const MAX_NOTED_FLOW_VERSIONS: usize = 32;
 
 /// Validate one SDK key body character against the platform's Crockford base32
 /// alphabet. The platform's edge worker validates the body against
@@ -125,6 +128,9 @@ pub struct CoproductClient {
     retry_budget: u32,
     /// Records analytics events and sends them in batches
     analytics: Arc<EventCollector>,
+    /// Flow versions the host read from each flow's own document, most
+    /// recently noted last, for flows the held snapshot does not carry
+    noted_flow_versions: Mutex<Vec<(String, i64)>>,
     /// Latched once `shutdown` runs so getters and the host poll loop can
     /// observe the terminal state. Repeated `shutdown` calls are no-ops. Shared
     /// into `PollContext` so an in-flight poll can re-check it after the network
@@ -319,6 +325,7 @@ impl CoproductClient {
             consecutive_failures: failures,
             retry_budget,
             analytics,
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         }))
     }
@@ -593,6 +600,7 @@ impl CoproductClient {
                 false,
                 EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
             )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -788,6 +796,7 @@ impl CoproductClient {
                 false,
                 EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
             )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -936,6 +945,7 @@ impl CoproductClient {
                 false,
                 EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
             )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -966,6 +976,7 @@ impl CoproductClient {
                 false,
                 EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
             )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -1825,6 +1836,7 @@ impl CoproductClient {
                 false,
                 EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
             )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -2038,7 +2050,8 @@ impl CoproductClient {
     }
 
     /// Record an onboarding event. A type outside the five flow types is
-    /// ignored. The flow version comes from the held snapshot
+    /// ignored. The flow version comes from the held snapshot, or else from
+    /// the version noted for the flow
     pub fn track_flow_event(
         &self,
         event_type: &str,
@@ -2112,6 +2125,24 @@ impl CoproductClient {
             event.option_ids = Some(option_ids);
             self.analytics.track(event);
         }
+    }
+
+    /// Remember the version of a flow the host loaded from the flow's own
+    /// document, so its onboarding events carry `flow_version` when the held
+    /// snapshot does not list the flow. A version in the snapshot still wins.
+    /// A negative version, or a flow id outside the event field bounds, is
+    /// ignored. The note lives in memory only, so the host notes the version
+    /// each time it loads the flow
+    pub fn note_flow_version(&self, flow_id: &str, version: i64) {
+        if version < 0 || bounded(flow_id).is_none() {
+            return;
+        }
+        let mut noted = self.noted_flow_versions.lock();
+        noted.retain(|(id, _)| id != flow_id);
+        if noted.len() >= MAX_NOTED_FLOW_VERSIONS {
+            noted.remove(0);
+        }
+        noted.push((flow_id.to_string(), version));
     }
 
     /// Note that onboarding asked the host to show this paywall, so the next
@@ -2211,11 +2242,20 @@ impl CoproductClient {
         self.analytics.track(event);
     }
 
-    /// The version of a flow in the held snapshot, if the snapshot has the flow
+    /// The version of a flow: the held snapshot's entry when it has the flow,
+    /// otherwise the version last noted from the flow's own document
     fn flow_version(&self, flow_id: &str) -> Option<i64> {
-        let snapshot = self.current_snapshot()?;
-        let entry = snapshot.onboarding_flows.get(flow_id)?;
-        i64::try_from(entry.version).ok()
+        let from_snapshot = self.current_snapshot().and_then(|snapshot| {
+            let entry = snapshot.onboarding_flows.get(flow_id)?;
+            i64::try_from(entry.version).ok()
+        });
+        from_snapshot.or_else(|| {
+            self.noted_flow_versions
+                .lock()
+                .iter()
+                .find(|(id, _)| id == flow_id)
+                .map(|(_, version)| *version)
+        })
     }
 
     /// The variation a placement flag serves, and the experiment id when this
