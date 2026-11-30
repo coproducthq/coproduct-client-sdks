@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -572,19 +573,252 @@ void main() {
       expect(analytics.answers, isEmpty);
     });
 
-    for (final event in ['screen_viewed', 'flow_completed', 'flow_dismissed']) {
-      test('$event does not read answers', () async {
+    group('answers', () {
+      const experienceHtml =
+          '<input type="radio" name="experience" value="never">'
+          '<input type="radio" name="experience" value="often">';
+      const failsHtml =
+          '<input type="checkbox" name="fails" value="time">'
+          '<input type="checkbox" name="fails" value="motivation">';
+      const nameHtml = '<input type="text" name="name">';
+      final flowGraph = OnboardingFlowGraph.fromJson({
+        'startScreenId': 'start',
+        'screens': [
+          for (final (id, html) in [
+            ('start', '<p>Welcome</p>'),
+            ('experience', experienceHtml),
+            ('fails', failsHtml),
+            ('name', nameHtml),
+          ])
+            {
+              'id': id,
+              'html': html,
+              'transitions': [],
+              'defaultNext': {'type': 'complete'},
+            },
+        ],
+      });
+
+      String track(
+        String event,
+        String screenId, [
+        Map<String, List<String>> answers = const {},
+      ]) =>
+          'coproduct-action:track?event=$event&screenId=$screenId'
+          '&answers=${Uri.encodeComponent(jsonEncode(answers))}';
+
+      Future<FakeFlowAnalytics> run(List<String> urls) async {
         final analytics = FakeFlowAnalytics();
         final runtime = runtimeWith(analytics);
-        runtime.buildShellHtml(graph: choiceGraph, flowId: 'f-1');
+        runtime.buildShellHtml(graph: flowGraph, flowId: 'f-1');
+        for (final url in urls) {
+          await runtime.handleNavigationRequest(url);
+        }
+        return analytics;
+      }
 
-        await runtime.handleNavigationRequest(
-          'coproduct-action:track?event=$event&screenId=goal&answers=$answersParam',
-        );
+      // Records compare maps by identity, so both sides become lists, which
+      // the matcher compares deeply
+      void expectReported(
+        FakeFlowAnalytics analytics,
+        List<(String, Map<String, List<String>>)> expected,
+      ) => expect(
+        [
+          for (final a in analytics.answers) [a.screenId, a.answers],
+        ],
+        [
+          for (final (screenId, answers) in expected) [screenId, answers],
+        ],
+      );
 
-        expect(analytics.answers, isEmpty);
+      test('without the tap event, the next screen_viewed reports the answers '
+          'for the screen they were given on', () async {
+        final analytics = await run([
+          track('screen_viewed', 'start'),
+          track('screen_viewed', 'experience'),
+          track('screen_viewed', 'fails', {
+            'experience': ['never'],
+          }),
+          track('flow_completed', 'fails', {
+            'experience': ['never'],
+          }),
+        ]);
+
+        expectReported(analytics, [
+          (
+            'experience',
+            {
+              'experience': ['never'],
+            },
+          ),
+        ]);
+        expect(analytics.answers.single.screenHtml, experienceHtml);
+        expect(analytics.order, [
+          'track:flow_started',
+          'track:screen_viewed',
+          'track:screen_viewed',
+          'answers:experience',
+          'track:screen_viewed',
+          'track:flow_completed',
+        ]);
       });
-    }
+
+      test(
+        'a tap event followed by screen_viewed reports the answers once',
+        () async {
+          final answers = {
+            'experience': ['never'],
+          };
+          final analytics = await run([
+            track('screen_viewed', 'start'),
+            track('screen_viewed', 'experience'),
+            track('action_tapped', 'experience', answers),
+            track('screen_viewed', 'fails', answers),
+          ]);
+
+          expectReported(analytics, [('experience', answers)]);
+          expect(analytics.order, [
+            'track:flow_started',
+            'track:screen_viewed',
+            'track:screen_viewed',
+            'answers:experience',
+            'track:action_tapped',
+            'track:screen_viewed',
+          ]);
+        },
+      );
+
+      test('a changed answer after going back reports again, an unchanged one '
+          'does not', () async {
+        final analytics = await run([
+          track('screen_viewed', 'experience'),
+          track('screen_viewed', 'fails', {
+            'experience': ['never'],
+          }),
+          track('screen_viewed', 'experience', {
+            'experience': ['never'],
+            'fails': ['time'],
+          }),
+          track('screen_viewed', 'fails', {
+            'experience': ['often'],
+            'fails': ['time'],
+          }),
+          track('flow_completed', 'fails', {
+            'experience': ['often'],
+            'fails': ['time'],
+          }),
+        ]);
+
+        expectReported(analytics, [
+          (
+            'experience',
+            {
+              'experience': ['never'],
+            },
+          ),
+          (
+            'fails',
+            {
+              'fails': ['time'],
+            },
+          ),
+          (
+            'experience',
+            {
+              'experience': ['often'],
+            },
+          ),
+        ]);
+      });
+
+      test('a question answered on the last screen is reported on '
+          'flow_completed', () async {
+        final analytics = await run([
+          track('screen_viewed', 'fails'),
+          track('flow_completed', 'fails', {
+            'fails': ['time', 'motivation'],
+          }),
+        ]);
+
+        expectReported(analytics, [
+          (
+            'fails',
+            {
+              'fails': ['time', 'motivation'],
+            },
+          ),
+        ]);
+        expect(analytics.order.sublist(analytics.order.length - 2), [
+          'answers:fails',
+          'track:flow_completed',
+        ]);
+      });
+
+      test(
+        'a question answered before flow_dismissed is reported on it',
+        () async {
+          final analytics = await run([
+            track('screen_viewed', 'experience'),
+            track('flow_dismissed', 'experience', {
+              'experience': ['often'],
+            }),
+          ]);
+
+          expectReported(analytics, [
+            (
+              'experience',
+              {
+                'experience': ['often'],
+              },
+            ),
+          ]);
+        },
+      );
+
+      test(
+        'a typed answer is handed to trackAnswers for its screen, which keeps '
+        'only authored choices',
+        () async {
+          final analytics = await run([
+            track('screen_viewed', 'name'),
+            track('flow_completed', 'name', {
+              'name': ['Ada'],
+            }),
+          ]);
+
+          final sent = analytics.answers.single;
+          expect(sent.screenId, 'name');
+          expect(sent.screenHtml, nameHtml);
+          expect(sent.answers, {
+            'name': ['Ada'],
+          });
+        },
+      );
+
+      test(
+        'answers restored from saved progress are not reported again',
+        () async {
+          final analytics = FakeFlowAnalytics();
+          final runtime = runtimeWith(analytics);
+          runtime.buildShellHtml(
+            graph: flowGraph,
+            flowId: 'f-1',
+            initialScreenId: 'fails',
+            initialAnswers: {
+              'experience': ['never'],
+            },
+          );
+
+          await runtime.handleNavigationRequest(
+            track('screen_viewed', 'fails', {
+              'experience': ['never'],
+            }),
+          );
+
+          expect(analytics.answers, isEmpty);
+        },
+      );
+    });
 
     test(
       'the requested paywall is noted before the host callback runs',

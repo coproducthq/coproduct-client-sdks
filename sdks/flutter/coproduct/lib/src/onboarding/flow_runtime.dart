@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:permission_handler/permission_handler.dart';
 
 import 'coproduct_action.dart';
@@ -95,6 +96,13 @@ class FlowRuntime {
   bool _started = false;
   Map<String, String> _screenHtml = const {};
 
+  // The values last reported for each question, so an answer is reported
+  // once and again only when the user changes it
+  final Map<String, List<String>> _reportedAnswers = {};
+
+  // The screen the user is on, from the latest screen_viewed
+  String _currentScreenId = '';
+
   FlowRuntime({
     required this.client,
     required this.progressStore,
@@ -132,6 +140,11 @@ class FlowRuntime {
     if (version != null) analytics?.noteFlowVersion(flowId, version);
     if (!_started) {
       _started = true;
+      // A resumed flow restores answers an earlier run already reported
+      _reportedAnswers.addAll(initialAnswers);
+      _currentScreenId = initialScreenId.isEmpty
+          ? graph.startScreenId
+          : initialScreenId;
       _report('flow_started');
     }
     _screenHtml = {for (final screen in graph.screens) screen.id: screen.html};
@@ -161,11 +174,9 @@ class FlowRuntime {
             answers: action.answers,
           );
         }
-        // Answers first, so the flush that follows the tap sends them too
-        if (action.event == 'action_tapped') {
-          _reportAnswers(action.screenId, action.answers);
-        }
+        // Answers first, so the flush that follows the event sends them too
         if (_reportedEvents.contains(action.event)) {
+          _reportNewAnswers(action);
           _report(action.event, action.screenId);
         }
         await onEvent?.call(action.event, action.screenId, action.answers);
@@ -206,9 +217,38 @@ class FlowRuntime {
     analytics.flush();
   }
 
+  // Every track event carries the whole flow's answers so far. The script
+  // reports a tap and the next screen_viewed in one go, and on iOS the
+  // WebView delivers only the last of the two, so any of the four events can
+  // be the first to carry a new answer. Each event reports only the questions
+  // whose values changed since the last report, for the screen they were
+  // answered on: the tapped screen, the screen the user just left, or the
+  // screen the flow ends on
+  void _reportNewAnswers(TrackAction action) {
+    final String answeredOn;
+    if (action.event == 'screen_viewed') {
+      answeredOn = _currentScreenId.isEmpty
+          ? action.screenId
+          : _currentScreenId;
+      _currentScreenId = action.screenId;
+    } else if (action.event == 'action_tapped' || action.screenId.isNotEmpty) {
+      answeredOn = action.screenId;
+    } else {
+      answeredOn = _currentScreenId;
+    }
+
+    final changed = <String, List<String>>{
+      for (final entry in action.answers.entries)
+        if (!listEquals(_reportedAnswers[entry.key], entry.value))
+          entry.key: entry.value,
+    };
+    if (changed.isEmpty) return;
+    _reportAnswers(answeredOn, changed);
+    _reportedAnswers.addAll(changed);
+  }
+
   // Answers travel only through trackAnswers, and the core keeps only the
-  // values the screen's html authors as choice options. action_tapped is the
-  // one event the platform script sends when the user answers a screen
+  // values the screen's html authors as choice options
   void _reportAnswers(String screenId, Map<String, List<String>> answers) {
     final analytics = this.analytics;
     final flowId = _reportedFlowId;
