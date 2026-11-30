@@ -6,6 +6,7 @@ import 'package:coproduct/src/onboarding/flow_runtime.dart';
 import 'package:coproduct/src/onboarding/local_progress_store.dart';
 import 'package:coproduct/src/onboarding/models/onboarding_flow_graph.dart';
 import 'package:coproduct/src/onboarding/coproduct_client.dart';
+import 'package:coproduct/src/paywall/guarded_analytics.dart';
 import 'package:coproduct/src/paywall/paywall_analytics.dart';
 
 class FakeCoproductClient implements CoproductClient {
@@ -87,12 +88,46 @@ class FakeFlowAnalytics implements FlowAnalytics {
     required String screenId,
     required String screenHtml,
     required Map<String, List<String>> answers,
-  }) => this.answers.add((
-    flowId: flowId,
-    screenId: screenId,
-    screenHtml: screenHtml,
-    answers: answers,
-  ));
+  }) {
+    order.add('answers:$screenId');
+    this.answers.add((
+      flowId: flowId,
+      screenId: screenId,
+      screenHtml: screenHtml,
+      answers: answers,
+    ));
+  }
+}
+
+class ThrowingFlowAnalytics implements FlowAnalytics {
+  @override
+  String? beginSession() => throw StateError('analytics down');
+
+  @override
+  void track({
+    required String eventType,
+    required String sessionId,
+    String? flowId,
+    String? screenId,
+  }) => throw StateError('analytics down');
+
+  @override
+  void notePaywallRequested(String paywallId) =>
+      throw StateError('analytics down');
+
+  @override
+  void notePlacementRead(String flagKey) => throw StateError('analytics down');
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) => throw StateError('analytics down');
+
+  @override
+  void flush() => throw StateError('analytics down');
 }
 
 void main() {
@@ -479,6 +514,11 @@ void main() {
         expect(sent.answers, {
           'goal': ['sleep'],
         });
+        expect(analytics.order, [
+          'track:flow_started',
+          'answers:goal',
+          'track:action_tapped',
+        ]);
       },
     );
 
@@ -524,5 +564,31 @@ void main() {
         expect(analytics.order, ['note:pw_1', 'callback']);
       },
     );
+  });
+
+  group('analytics failures', () {
+    test('the flow still boots and the host callback still runs', () async {
+      final shown = <String>[];
+      final runtime = FlowRuntime(
+        client: FakeCoproductClient(flows: {'f-1': graph}),
+        progressStore: LocalProgressStore(),
+        flowId: 'f-1',
+        flowVersion: 1,
+        analytics: GuardedFlowAnalytics(ThrowingFlowAnalytics()),
+        onShowPaywall: (id) async => shown.add(id),
+      );
+
+      final html = runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+      final track = await runtime.handleNavigationRequest(
+        'coproduct-action:track?event=action_tapped&screenId=welcome',
+      );
+      await runtime.handleNavigationRequest(
+        'coproduct-action:showPaywall?paywallId=pw_1',
+      );
+
+      expect(html, isNotEmpty);
+      expect(track, FlowNavigationDecision.prevent);
+      expect(shown, ['pw_1']);
+    });
   });
 }

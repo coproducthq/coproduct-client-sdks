@@ -4,6 +4,7 @@ import 'attribute_value.dart';
 import 'client_backend.dart';
 import 'evaluation_event.dart';
 import 'identity_error_translation.dart';
+import 'paywall/guarded_analytics.dart';
 import 'paywall/paywall_analytics.dart';
 import 'provider_state.dart';
 import 'rust/api.dart' as frb;
@@ -176,17 +177,23 @@ final class FrbBackend implements CoproductClientBackend, AnalyticsBackend {
       frb.setAnalyticsEnabled(client: handle, enabled: enabled);
 
   @override
-  PaywallAnalytics get paywallAnalytics => _FrbPaywallAnalytics(handle);
+  PaywallAnalytics get paywallAnalytics =>
+      GuardedPaywallAnalytics(_FrbPaywallAnalytics(handle));
 
   @override
-  FlowAnalytics get flowAnalytics => _FrbFlowAnalytics(handle);
+  FlowAnalytics get flowAnalytics =>
+      GuardedFlowAnalytics(_FrbFlowAnalytics(handle));
 }
 
 // Starts a send of buffered events without waiting for it. The core logs a
-// failed send and never surfaces it, and the catch keeps an unexpected bridge
-// error from becoming an unhandled asynchronous error
-void _flushInBackground(frb.CoproductClientHandle handle) =>
+// failed send and never surfaces it. The catch keeps an unexpected bridge error
+// from becoming an unhandled asynchronous error, and the try keeps one thrown
+// before the send starts from reaching the caller
+void _flushInBackground(frb.CoproductClientHandle handle) {
+  try {
     unawaited(frb.flushEvents(client: handle).catchError((Object _) {}));
+  } catch (_) {}
+}
 
 final class _FrbPaywallAnalytics implements PaywallAnalytics {
   _FrbPaywallAnalytics(this._handle);

@@ -7,6 +7,7 @@ import 'package:coproduct/src/paywall/paywall_client.dart';
 import 'package:coproduct/src/paywall/native_paywall_bridge.dart';
 import 'package:coproduct/src/paywall/models/paywall_snapshot.dart';
 import 'package:coproduct/src/paywall/models/entitlement.dart';
+import 'package:coproduct/src/paywall/guarded_analytics.dart';
 import 'package:coproduct/src/paywall/paywall_analytics.dart';
 
 class FakeNativePaywallBridge
@@ -225,6 +226,25 @@ class StoreProofFakeClient extends FakePaywallClient
     proofs.add((storeTransactionId, signedTransaction, purchaseToken));
     return const [];
   }
+}
+
+class ThrowingPaywallAnalytics implements PaywallAnalytics {
+  @override
+  PaywallPresentation? beginPresentation({
+    required String paywallId,
+    required int paywallVersion,
+    String? placementFlag,
+  }) => throw StateError('analytics down');
+
+  @override
+  void track(
+    PaywallPresentation presentation,
+    String eventType,
+    PaywallEventDetail detail,
+  ) => throw StateError('analytics down');
+
+  @override
+  void flush() => throw StateError('analytics down');
 }
 
 class RecordingAnalytics implements PaywallAnalytics {
@@ -1302,6 +1322,86 @@ void main() {
       expect(client.proofs.map((p) => p.$1), ['tx-9']);
       expect(analytics.events.map((e) => e.type), ['paywall_action_tapped']);
       expect(analytics.events.single.detail.actionId, 'restore');
+    });
+  });
+
+  group('analytics failures', () {
+    final logged = <String>[];
+    PaywallRuntime guardedRuntime({
+      PaywallClient? client,
+      List<RestoredTransaction> restored = const [],
+      PurchaseResultCallback? onPurchaseResult,
+      Future<void> Function(Map<String, PaywallPackageRuntime>)? setPackages,
+    }) => PaywallRuntime(
+      bridge: FakeNativePaywallBridge(
+        pricesByProductId: {'premium_monthly': r'$4.99'},
+        nextPurchaseResult: _storeSuccess,
+        restoredTransactions: restored,
+      ),
+      client: client ?? FakePaywallClient(),
+      appUserId: 'user-1',
+      setPackages: setPackages ?? (_) async {},
+      onPurchaseResult: onPurchaseResult,
+      analytics: GuardedPaywallAnalytics(
+        ThrowingPaywallAnalytics(),
+        onError: logged.add,
+      ),
+    );
+
+    setUp(logged.clear);
+
+    test('a store purchase is still posted and reported', () async {
+      final client = FakePaywallClient();
+      PurchaseResult? result;
+      final runtime = guardedRuntime(
+        client: client,
+        onPurchaseResult: (r, _) => result = r,
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      final decision = await runtime.handleNavigationRequest(_purchaseUrl);
+      runtime.close();
+
+      expect(decision, PaywallNavigationDecision.prevent);
+      expect(client.recordedTransactionIds, ['tx-1']);
+      expect(result?.outcome, PurchaseOutcome.success);
+      expect(logged, isNotEmpty);
+    });
+
+    test('restore and dismiss taps still run', () async {
+      final client = FakePaywallClient();
+      PurchaseResult? result;
+      final runtime = guardedRuntime(
+        client: client,
+        restored: [
+          RestoredTransaction(
+            transactionId: 'tx-9',
+            productId: 'premium_monthly',
+            purchaseDate: DateTime.utc(2026, 1, 1),
+          ),
+        ],
+        onPurchaseResult: (r, _) => result = r,
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest('coproduct-action:restore');
+      final dismiss = await runtime.handleNavigationRequest(
+        'coproduct-action:dismiss',
+      );
+      runtime.close();
+
+      expect(client.recordedTransactionIds, ['tx-9']);
+      expect(result?.outcome, PurchaseOutcome.success);
+      expect(dismiss, PaywallNavigationDecision.prevent);
+    });
+
+    test('the paywall still loads its packages', () async {
+      Map<String, PaywallPackageRuntime>? packages;
+      final runtime = guardedRuntime(setPackages: (p) async => packages = p);
+
+      await runtime.onSnapshotLoaded(_monthly());
+
+      expect(packages?.keys, ['monthly']);
     });
   });
 }
