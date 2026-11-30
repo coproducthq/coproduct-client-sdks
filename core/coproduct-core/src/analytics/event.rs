@@ -12,12 +12,31 @@ pub const MAX_EVENT_BYTES: usize = 2048;
 /// Longest string field the server accepts, in UTF-16 code units
 pub const MAX_FIELD_CHARS: usize = 128;
 
+/// Longest purchase identifier (`product_id`, `transaction_id`) the server
+/// accepts, in UTF-16 code units
+pub const MAX_PURCHASE_ID_CHARS: usize = 256;
+
+/// The `purchase_result` values the server accepts
+pub const PURCHASE_RESULTS: &[&str] = &["success", "cancel", "fail"];
+
+/// The `action_id` values the server accepts on `paywall_action_tapped`
+pub const PAYWALL_ACTIONS: &[&str] = &["purchase", "restore", "dismiss"];
+
 /// The value when it fits the server's string rule (1 to `MAX_FIELD_CHARS`),
 /// otherwise `None`, so an out-of-range value is omitted instead of getting
 /// the whole event rejected
 pub fn bounded(value: &str) -> Option<String> {
     let len = value.encode_utf16().count();
     (1..=MAX_FIELD_CHARS)
+        .contains(&len)
+        .then(|| value.to_string())
+}
+
+/// Like `bounded`, for a purchase identifier: 1 to `MAX_PURCHASE_ID_CHARS`
+/// UTF-16 code units
+pub fn bounded_purchase_id(value: &str) -> Option<String> {
+    let len = value.encode_utf16().count();
+    (1..=MAX_PURCHASE_ID_CHARS)
         .contains(&len)
         .then(|| value.to_string())
 }

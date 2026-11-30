@@ -32,7 +32,8 @@ pub struct EvaluationEvent {
     pub variant: Option<String>,
     pub reason: EvaluationReason,
     /// Identifier of the targeting rule that matched, when one did. Set from the
-    /// pipeline outcome when a rule's own variation was served. Typed as a string to match the rule identifier shape
+    /// pipeline outcome when a rule's own variation was served. Typed as a string
+    /// to match the rule identifier shape
     pub rule_id: Option<String>,
     pub error_code: Option<EvaluationErrorCode>,
     pub evaluated_at: OffsetDateTime,

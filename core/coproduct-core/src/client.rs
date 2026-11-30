@@ -7,7 +7,9 @@ use time::OffsetDateTime;
 
 use crate::analytics::buffer::{EventBuffer, MAX_BUFFERED_EVENTS};
 use crate::analytics::collector::{EventCollector, FlushOutcome, FlushTarget};
-use crate::analytics::event::{SdkEvent, bounded, event_type};
+use crate::analytics::event::{
+    PAYWALL_ACTIONS, PURCHASE_RESULTS, SdkEvent, bounded, bounded_purchase_id, event_type,
+};
 use crate::config::{CoproductConfig, validate_config};
 use crate::context::{AttributeValue, EvaluationContext};
 use crate::details::{FlagEvaluationDetails, Reason, build_details};
@@ -2108,14 +2110,34 @@ impl CoproductClient {
         event.variation_key = bounded(&presentation.variation_key);
         event.experiment_id = presentation.experiment_id.clone();
         event.entry_source = Some(presentation.entry_source.clone());
-        event.action_id = detail.action_id.as_deref().and_then(bounded);
         event.package_key = detail.package_key.as_deref().and_then(bounded);
-        event.product_id = detail.product_id.as_deref().and_then(bounded);
-        event.transaction_id = detail.transaction_id.as_deref().and_then(bounded);
-        event.purchase_result = detail.purchase_result.clone();
-        event.properties = detail
-            .duration_ms
-            .map(|ms| serde_json::json!({ "duration_ms": ms }));
+        match event_type {
+            event_type::PAYWALL_ACTION_TAPPED => {
+                event.action_id = detail
+                    .action_id
+                    .as_deref()
+                    .filter(|id| PAYWALL_ACTIONS.contains(id))
+                    .map(str::to_string);
+            }
+            event_type::PURCHASE_RESULT => {
+                event.product_id = detail.product_id.as_deref().and_then(bounded_purchase_id);
+                event.transaction_id = detail
+                    .transaction_id
+                    .as_deref()
+                    .and_then(bounded_purchase_id);
+                event.purchase_result = detail
+                    .purchase_result
+                    .as_deref()
+                    .filter(|result| PURCHASE_RESULTS.contains(result))
+                    .map(str::to_string);
+            }
+            event_type::PAYWALL_CLOSED => {
+                event.properties = detail
+                    .duration_ms
+                    .map(|ms| serde_json::json!({ "duration_ms": ms }));
+            }
+            _ => {}
+        }
         self.analytics.track(event);
     }
 

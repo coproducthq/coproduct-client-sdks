@@ -148,6 +148,99 @@ async fn a_paywall_view_tags_the_presentation_and_queues_an_impression() {
     assert_eq!(events[1]["properties"]["duration_ms"], 4200);
 }
 
+/// Track one paywall event with `detail` on a fresh presentation and return the
+/// event the server would receive for it, which follows the impression
+async fn tracked_paywall_event(event_type: &str, detail: PaywallEventDetail) -> serde_json::Value {
+    let (client, transport, _dir) = client(CoproductConfig::default()).await;
+    let presentation = client.begin_paywall_presentation("pw_1", 1, None);
+    client.track_paywall_event(&presentation, event_type, &detail);
+    // A closing event makes the flush due, so the event under test leaves too
+    client.track_paywall_event(&presentation, "paywall_closed", &Default::default());
+    client.flush_events().await;
+    sent_events(&transport).remove(1)
+}
+
+fn purchase_detail() -> PaywallEventDetail {
+    PaywallEventDetail {
+        product_id: Some("prod_1".into()),
+        transaction_id: Some("txn_1".into()),
+        purchase_result: Some("success".into()),
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn product_and_transaction_ids_go_only_on_purchase_results() {
+    let impression = tracked_paywall_event("paywall_impression", purchase_detail()).await;
+    for field in ["product_id", "transaction_id", "purchase_result"] {
+        assert!(impression.get(field).is_none(), "{field} on an impression");
+    }
+    let purchase = tracked_paywall_event("purchase_result", purchase_detail()).await;
+    assert_eq!(purchase["product_id"], "prod_1");
+    assert_eq!(purchase["transaction_id"], "txn_1");
+    assert_eq!(purchase["purchase_result"], "success");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_purchase_result_outside_the_allowed_set_is_omitted() {
+    let bad = tracked_paywall_event(
+        "purchase_result",
+        PaywallEventDetail {
+            purchase_result: Some("Network error: timeout".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(bad["event_type"], "purchase_result");
+    assert!(bad.get("purchase_result").is_none());
+    let good = tracked_paywall_event("purchase_result", purchase_detail()).await;
+    assert_eq!(good["purchase_result"], "success");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_action_id_outside_the_allowed_set_is_omitted() {
+    let detail = |id: &str| PaywallEventDetail {
+        action_id: Some(id.into()),
+        ..Default::default()
+    };
+    let bad = tracked_paywall_event("paywall_action_tapped", detail("buy-now")).await;
+    assert_eq!(bad["event_type"], "paywall_action_tapped");
+    assert!(bad.get("action_id").is_none());
+    let good = tracked_paywall_event("paywall_action_tapped", detail("restore")).await;
+    assert_eq!(good["action_id"], "restore");
+    let elsewhere = tracked_paywall_event("paywall_closed", detail("restore")).await;
+    assert!(elsewhere.get("action_id").is_none());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn duration_goes_only_on_paywall_closed() {
+    let detail = PaywallEventDetail {
+        duration_ms: Some(900),
+        ..Default::default()
+    };
+    let tapped = tracked_paywall_event("paywall_action_tapped", detail.clone()).await;
+    assert!(tapped.get("properties").is_none());
+    let closed = tracked_paywall_event("paywall_closed", detail).await;
+    assert_eq!(closed["properties"]["duration_ms"], 900);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn product_and_transaction_ids_allow_256_characters() {
+    let detail = |len: usize| PaywallEventDetail {
+        product_id: Some("p".repeat(len)),
+        transaction_id: Some("t".repeat(len)),
+        ..Default::default()
+    };
+    let long = tracked_paywall_event("purchase_result", detail(200)).await;
+    assert_eq!(long["transaction_id"].as_str().unwrap().len(), 200);
+    assert_eq!(long["product_id"].as_str().unwrap().len(), 200);
+    let edge = tracked_paywall_event("purchase_result", detail(256)).await;
+    assert_eq!(edge["transaction_id"].as_str().unwrap().len(), 256);
+    let over = tracked_paywall_event("purchase_result", detail(257)).await;
+    assert!(over.get("transaction_id").is_none());
+    assert!(over.get("product_id").is_none());
+}
+
 const EXPERIMENT: &str = "33333333-4444-4555-9666-777777777777";
 const EXPERIMENT_RULE: &str = "55555555-6666-4777-8888-999999999999";
 const OTHER_RULE: &str = "66666666-7777-4888-9999-aaaaaaaaaaaa";
