@@ -66,6 +66,33 @@ class FakeFlowAnalytics implements FlowAnalytics {
 
   @override
   void flush() => flushes++;
+
+  final List<String> placementReads = [];
+  final List<
+    ({
+      String flowId,
+      String screenId,
+      String screenHtml,
+      Map<String, List<String>> answers,
+    })
+  >
+  answers = [];
+
+  @override
+  void notePlacementRead(String flagKey) => placementReads.add(flagKey);
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) => this.answers.add((
+    flowId: flowId,
+    screenId: screenId,
+    screenHtml: screenHtml,
+    answers: answers,
+  ));
 }
 
 void main() {
@@ -419,6 +446,67 @@ void main() {
 
       expect(analytics.tracked.map((t) => t.eventType), ['flow_started']);
     });
+
+    const choiceHtml = '<input type="radio" name="goal" value="sleep">';
+    final choiceGraph = OnboardingFlowGraph.fromJson({
+      'startScreenId': 'goal',
+      'screens': [
+        {
+          'id': 'goal',
+          'html': choiceHtml,
+          'transitions': [],
+          'defaultNext': {'type': 'complete'},
+        },
+      ],
+    });
+    final answersParam = Uri.encodeComponent('{"goal":["sleep"]}');
+
+    test(
+      'action_tapped hands the answers and the screen html to trackAnswers',
+      () async {
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(analytics);
+        runtime.buildShellHtml(graph: choiceGraph, flowId: 'f-1');
+
+        await runtime.handleNavigationRequest(
+          'coproduct-action:track?event=action_tapped&screenId=goal&answers=$answersParam',
+        );
+
+        final sent = analytics.answers.single;
+        expect(sent.flowId, 'f-1');
+        expect(sent.screenId, 'goal');
+        expect(sent.screenHtml, choiceHtml);
+        expect(sent.answers, {
+          'goal': ['sleep'],
+        });
+      },
+    );
+
+    test('a screen missing from the graph reports no answers', () async {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+      runtime.buildShellHtml(graph: choiceGraph, flowId: 'f-1');
+
+      await runtime.handleNavigationRequest(
+        'coproduct-action:track?event=action_tapped&screenId=elsewhere&answers=$answersParam',
+      );
+
+      expect(analytics.answers, isEmpty);
+    });
+
+    for (final event in ['screen_viewed', 'flow_completed', 'flow_dismissed']) {
+      test('$event does not read answers', () async {
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(analytics);
+        runtime.buildShellHtml(graph: choiceGraph, flowId: 'f-1');
+
+        await runtime.handleNavigationRequest(
+          'coproduct-action:track?event=$event&screenId=goal&answers=$answersParam',
+        );
+
+        expect(analytics.answers, isEmpty);
+      });
+    }
 
     test(
       'the requested paywall is noted before the host callback runs',

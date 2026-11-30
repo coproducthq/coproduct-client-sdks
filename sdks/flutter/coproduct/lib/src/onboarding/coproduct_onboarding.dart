@@ -90,6 +90,11 @@ class _CoproductOnboardingFlowState extends State<CoproductOnboardingFlow> {
 
   Future<void> _boot() async {
     final flowId = widget.client.resolveStringFlag(widget.flagKey);
+    // Noted before the null check, so a flag that serves no flow still logs
+    // its assignment
+    base
+        .flowAnalyticsOf(base.currentCoproductClient())
+        ?.notePlacementRead(widget.flagKey);
     if (flowId == null) {
       return; // no flow resolved for this device — caller decides the fallback UI
     }

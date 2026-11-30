@@ -575,5 +575,16 @@ final class InMemoryFlowAnalytics implements FlowAnalytics {
   void notePaywallRequested(String paywallId) {}
 
   @override
+  void notePlacementRead(String flagKey) {}
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) => events.add('answer_selected');
+
+  @override
   void flush() {}
 }

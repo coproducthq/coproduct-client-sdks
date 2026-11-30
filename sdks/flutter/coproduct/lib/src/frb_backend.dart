@@ -274,5 +274,23 @@ final class _FrbFlowAnalytics implements FlowAnalytics {
       frb.notePaywallRequested(client: _handle, paywallId: paywallId);
 
   @override
+  void notePlacementRead(String flagKey) =>
+      frb.notePlacementRead(client: _handle, flagKey: flagKey);
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) => frb.trackFlowAnswers(
+    client: _handle,
+    flowId: flowId,
+    screenId: screenId,
+    screenHtml: screenHtml,
+    answers: answers,
+  );
+
+  @override
   void flush() => _flushInBackground(_handle);
 }

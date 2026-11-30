@@ -93,6 +93,7 @@ class FlowRuntime {
   final String? _sessionId;
   String? _reportedFlowId;
   bool _started = false;
+  Map<String, String> _screenHtml = const {};
 
   FlowRuntime({
     required this.client,
@@ -129,6 +130,7 @@ class FlowRuntime {
       _started = true;
       _report('flow_started');
     }
+    _screenHtml = {for (final screen in graph.screens) screen.id: screen.html};
     return ShellAssembler.assemble(
       graph: graph,
       sdkContextAttributes: client.sdkContextAttributes,
@@ -154,6 +156,10 @@ class FlowRuntime {
             screenId: action.screenId,
             answers: action.answers,
           );
+        }
+        // Answers first, so the flush that follows the tap sends them too
+        if (action.event == 'action_tapped') {
+          _reportAnswers(action.screenId, action.answers);
         }
         if (_reportedEvents.contains(action.event)) {
           _report(action.event, action.screenId);
@@ -194,6 +200,22 @@ class FlowRuntime {
       screenId: screenId,
     );
     analytics.flush();
+  }
+
+  // Answers travel only through trackAnswers, and the core keeps only the
+  // values the screen's html authors as choice options. action_tapped is the
+  // one event the platform script sends when the user answers a screen
+  void _reportAnswers(String screenId, Map<String, List<String>> answers) {
+    final analytics = this.analytics;
+    final flowId = _reportedFlowId;
+    final screenHtml = _screenHtml[screenId];
+    if (analytics == null || flowId == null || screenHtml == null) return;
+    analytics.trackAnswers(
+      flowId: flowId,
+      screenId: screenId,
+      screenHtml: screenHtml,
+      answers: answers,
+    );
   }
 
   Future<void> _handleRequestAction(RequestAction action) async {

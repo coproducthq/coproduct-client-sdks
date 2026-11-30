@@ -84,6 +84,20 @@ abstract interface class FlowAnalytics {
   /// record that the user reached it from onboarding
   void notePaywallRequested(String paywallId);
 
+  /// Notes that the flow was read from the placement flag [flagKey], so the
+  /// variation it served is logged as an assignment and carried on answers
+  void notePlacementRead(String flagKey);
+
+  /// Records the choices the user selected on a screen. Only values that
+  /// [screenHtml] authors as choice options are sent, and never with an
+  /// identity
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  });
+
   /// Sends buffered events in the background. Never throws
   void flush();
 }
