@@ -100,6 +100,16 @@ class FlowRuntime {
   // once and again only when the user changes it
   final Map<String, List<String>> _reportedAnswers = {};
 
+  // Whether the flow document's version was noted. The core records an answer
+  // only when it knows the flow version
+  bool _versionNoted = false;
+
+  // Answers handed over before the version was noted, by question, with the
+  // screen they were given on. They stay pending, so the first event after the
+  // version is noted reports them again
+  final Map<String, ({String screenId, List<String> values})> _pendingAnswers =
+      {};
+
   // The screen the user is on, from the latest screen_viewed
   String _currentScreenId = '';
 
@@ -137,7 +147,10 @@ class FlowRuntime {
     // Noted on every load and before flow_started, so each event of the run
     // carries the version even when the snapshot does not list the flow
     final version = graph.version;
-    if (version != null) analytics?.noteFlowVersion(flowId, version);
+    if (version != null) {
+      analytics?.noteFlowVersion(flowId, version);
+      _versionNoted = true;
+    }
     if (!_started) {
       _started = true;
       // A resumed flow restores answers an earlier run already reported
@@ -237,14 +250,41 @@ class FlowRuntime {
       answeredOn = _currentScreenId;
     }
 
+    if (_versionNoted) _reportPendingAnswers();
+
     final changed = <String, List<String>>{
       for (final entry in action.answers.entries)
-        if (!listEquals(_reportedAnswers[entry.key], entry.value))
+        if (!listEquals(_reportedAnswers[entry.key], entry.value) &&
+            !listEquals(_pendingAnswers[entry.key]?.values, entry.value))
           entry.key: entry.value,
     };
     if (changed.isEmpty) return;
     _reportAnswers(answeredOn, changed);
-    _reportedAnswers.addAll(changed);
+    if (_versionNoted) {
+      _reportedAnswers.addAll(changed);
+    } else {
+      for (final entry in changed.entries) {
+        _pendingAnswers[entry.key] = (
+          screenId: answeredOn,
+          values: entry.value,
+        );
+      }
+    }
+  }
+
+  // Reports the pending answers again, each for the screen it was given on,
+  // now that the core knows the flow version
+  void _reportPendingAnswers() {
+    if (_pendingAnswers.isEmpty) return;
+    final byScreen = <String, Map<String, List<String>>>{};
+    for (final entry in _pendingAnswers.entries) {
+      (byScreen[entry.value.screenId] ??= {})[entry.key] = entry.value.values;
+    }
+    _pendingAnswers.clear();
+    for (final entry in byScreen.entries) {
+      _reportAnswers(entry.key, entry.value);
+      _reportedAnswers.addAll(entry.value);
+    }
   }
 
   // Answers travel only through trackAnswers, and the core keeps only the

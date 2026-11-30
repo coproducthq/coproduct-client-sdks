@@ -581,23 +581,26 @@ void main() {
           '<input type="checkbox" name="fails" value="time">'
           '<input type="checkbox" name="fails" value="motivation">';
       const nameHtml = '<input type="text" name="name">';
-      final flowGraph = OnboardingFlowGraph.fromJson({
-        'startScreenId': 'start',
-        'screens': [
-          for (final (id, html) in [
-            ('start', '<p>Welcome</p>'),
-            ('experience', experienceHtml),
-            ('fails', failsHtml),
-            ('name', nameHtml),
-          ])
-            {
-              'id': id,
-              'html': html,
-              'transitions': [],
-              'defaultNext': {'type': 'complete'},
-            },
-        ],
-      });
+      OnboardingFlowGraph flowGraphWith({int? version}) =>
+          OnboardingFlowGraph.fromJson({
+            'startScreenId': 'start',
+            'version': ?version,
+            'screens': [
+              for (final (id, html) in [
+                ('start', '<p>Welcome</p>'),
+                ('experience', experienceHtml),
+                ('fails', failsHtml),
+                ('name', nameHtml),
+              ])
+                {
+                  'id': id,
+                  'html': html,
+                  'transitions': [],
+                  'defaultNext': {'type': 'complete'},
+                },
+            ],
+          });
+      final flowGraph = flowGraphWith(version: 8);
 
       String track(
         String event,
@@ -654,12 +657,48 @@ void main() {
         ]);
         expect(analytics.answers.single.screenHtml, experienceHtml);
         expect(analytics.order, [
+          'version:f-1:8',
           'track:flow_started',
           'track:screen_viewed',
           'track:screen_viewed',
           'answers:experience',
           'track:screen_viewed',
           'track:flow_completed',
+        ]);
+      });
+
+      test('answers given before the flow version is known are reported '
+          'again once it is noted, for the screen they were given on', () async {
+        final answers = {
+          'experience': ['never'],
+        };
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(analytics);
+        runtime.buildShellHtml(graph: flowGraphWith(), flowId: 'f-1');
+        for (final url in [
+          track('screen_viewed', 'start'),
+          track('screen_viewed', 'experience'),
+          track('screen_viewed', 'fails', answers),
+          track('screen_viewed', 'name', answers),
+        ]) {
+          await runtime.handleNavigationRequest(url);
+        }
+        // Handed over once, though the core cannot record it without a version
+        expectReported(analytics, [('experience', answers)]);
+
+        // A later load carries the version, and the next event reports the
+        // waiting answers once more, for the screen they were given on
+        runtime.buildShellHtml(graph: flowGraph, flowId: 'f-1');
+        await runtime.handleNavigationRequest(
+          track('action_tapped', 'name', answers),
+        );
+        await runtime.handleNavigationRequest(
+          track('flow_completed', 'name', answers),
+        );
+
+        expectReported(analytics, [
+          ('experience', answers),
+          ('experience', answers),
         ]);
       });
 
@@ -678,6 +717,7 @@ void main() {
 
           expectReported(analytics, [('experience', answers)]);
           expect(analytics.order, [
+            'version:f-1:8',
             'track:flow_started',
             'track:screen_viewed',
             'track:screen_viewed',
