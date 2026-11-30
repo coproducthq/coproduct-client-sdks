@@ -2074,8 +2074,8 @@ impl CoproductClient {
         let (variation_key, experiment_id) = match placement_flag {
             Some(flag) => {
                 let (variation_key, experiment_id) = self.placement_variant(flag);
-                if self.analytics.is_enabled() {
-                    self.analytics.assignments().note_placement(flag);
+                if let Some(flag) = bounded(flag) {
+                    self.analytics.assignments().note_placement(&flag);
                 }
                 self.log_assignment(flag, &variation_key, experiment_id.clone());
                 (variation_key, experiment_id)
@@ -2243,6 +2243,12 @@ impl CoproductClient {
             &placement_flag,
             variation_key,
         ) {
+            return;
+        }
+        // Collection can switch off between the check above and the mark. The
+        // switch-off clears what was sent, so clear again and let a later read log
+        if !self.analytics.is_enabled() {
+            self.analytics.assignments().forget_logged();
             return;
         }
         let mut event = self.stamped(event_type::ASSIGNMENT);

@@ -320,3 +320,39 @@ async fn placement_flags_and_sent_assignments_survive_a_restart() {
         "the version 1 read was already sent, the version 2 read is new"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_presentation_while_collection_is_off_still_remembers_the_placement_flag() {
+    let (client, transport, _dir) = client(CoproductConfig {
+        analytics_enabled: false,
+        ..CoproductConfig::default()
+    })
+    .await;
+    client.swap_snapshot_for_test(snapshot(1)).await;
+    client.begin_paywall_presentation("pw_b", 1, Some("paywall-main"));
+    client.set_analytics_enabled(true);
+    client.get_string("paywall-main".to_string(), String::new());
+    assert_eq!(sent_assignments(&client, &transport).await.len(), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_placement_flag_noted_while_collection_is_off_survives_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let off = CoproductConfig {
+        analytics_enabled: false,
+        ..CoproductConfig::default()
+    };
+
+    let (first, _) = client_in(&dir, store.clone(), off).await;
+    first.swap_snapshot_for_test(snapshot(1)).await;
+    first.begin_paywall_presentation("pw_b", 1, Some("paywall-main"));
+    first.wait_identity_idle_for_test().await;
+    first.shutdown().await;
+    drop(first);
+
+    let (second, transport) = client_in(&dir, store, CoproductConfig::default()).await;
+    second.swap_snapshot_for_test(snapshot(1)).await;
+    second.get_string("paywall-main".to_string(), String::new());
+    assert_eq!(sent_assignments(&second, &transport).await.len(), 1);
+}
