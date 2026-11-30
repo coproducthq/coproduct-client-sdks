@@ -6,6 +6,7 @@ import 'coproduct_action.dart';
 import 'coproduct_client.dart';
 import 'local_progress_store.dart';
 import 'models/onboarding_flow_graph.dart';
+import '../paywall/paywall_analytics.dart';
 import 'shell_assembler.dart';
 
 /// A native-side decision about a WebView navigation request. Deliberately
@@ -33,6 +34,15 @@ typedef ResolveRequestFn =
     Future<void> Function(String requestId, Map<String, String> response);
 typedef PermissionRequestFn =
     Future<Map<String, String>> Function(String permission);
+
+// The track events the platform script sends that are reported as onboarding
+// events. Any other track event reaches only the host's onEvent callback
+const _reportedEvents = {
+  'screen_viewed',
+  'action_tapped',
+  'flow_completed',
+  'flow_dismissed',
+};
 
 Permission? _permissionByName(String name) {
   switch (name) {
@@ -78,6 +88,12 @@ class FlowRuntime {
   final PermissionRequestFn _requestPermission;
   ResolveRequestFn? _resolveRequest;
 
+  /// Where the flow session's events go. Null records nothing
+  final FlowAnalytics? analytics;
+  final String? _sessionId;
+  String? _reportedFlowId;
+  bool _started = false;
+
   FlowRuntime({
     required this.client,
     required this.progressStore,
@@ -89,7 +105,9 @@ class FlowRuntime {
     this.onShowPaywall,
     this.onNativeOperation,
     PermissionRequestFn? requestPermission,
-  }) : _requestPermission = requestPermission ?? _defaultRequestPermission;
+    this.analytics,
+  }) : _requestPermission = requestPermission ?? _defaultRequestPermission,
+       _sessionId = analytics?.beginSession();
 
   /// Wired by CoproductOnboardingFlow once its WebViewController exists, so
   /// this class never has to import webview_flutter or hold a controller
@@ -106,6 +124,11 @@ class FlowRuntime {
     Map<String, List<String>> initialAnswers = const {},
     String platformScriptJs = '',
   }) {
+    _reportedFlowId = flowId;
+    if (!_started) {
+      _started = true;
+      _report('flow_started');
+    }
     return ShellAssembler.assemble(
       graph: graph,
       sdkContextAttributes: client.sdkContextAttributes,
@@ -132,12 +155,18 @@ class FlowRuntime {
             answers: action.answers,
           );
         }
+        if (_reportedEvents.contains(action.event)) {
+          _report(action.event, action.screenId);
+        }
         await onEvent?.call(action.event, action.screenId, action.answers);
       case RequestPermissionAction():
         await onRequestPermission?.call(action.permission);
       case OpenUrlAction():
         await onOpenUrl?.call(action.url);
       case ShowPaywallAction():
+        // Noted before the host shows the paywall, so its impression records
+        // that the user reached it from onboarding
+        analytics?.notePaywallRequested(action.paywallId);
         await onShowPaywall?.call(action.paywallId);
       case RequestAction():
         unawaited(_handleRequestAction(action));
@@ -149,6 +178,22 @@ class FlowRuntime {
     }
 
     return FlowNavigationDecision.prevent;
+  }
+
+  // Reports the flow and the screen only. The user's answers never reach
+  // track
+  void _report(String eventType, [String? screenId]) {
+    final analytics = this.analytics;
+    final sessionId = _sessionId;
+    final flowId = _reportedFlowId;
+    if (analytics == null || sessionId == null || flowId == null) return;
+    analytics.track(
+      eventType: eventType,
+      sessionId: sessionId,
+      flowId: flowId,
+      screenId: screenId,
+    );
+    analytics.flush();
   }
 
   Future<void> _handleRequestAction(RequestAction action) async {

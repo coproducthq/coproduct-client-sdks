@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'attribute_value.dart';
 import 'client_backend.dart';
 import 'evaluation_event.dart';
 import 'identity_error_translation.dart';
+import 'paywall/paywall_analytics.dart';
 import 'provider_state.dart';
 import 'rust/api.dart' as frb;
 
@@ -14,7 +17,7 @@ import 'rust/api.dart' as frb;
 /// Completeness against the contract is enforced by the analyzer at this class
 /// declaration, so a dropped method is a compile error here rather than a
 /// missing behavior later
-final class FrbBackend implements CoproductClientBackend {
+final class FrbBackend implements CoproductClientBackend, AnalyticsBackend {
   FrbBackend(this.handle);
 
   final frb.CoproductClientHandle handle;
@@ -167,4 +170,109 @@ final class FrbBackend implements CoproductClientBackend {
 
   @override
   ProviderState get state => providerStateFromFrb(frb.state(client: handle));
+
+  @override
+  void setAnalyticsEnabled(bool enabled) =>
+      frb.setAnalyticsEnabled(client: handle, enabled: enabled);
+
+  @override
+  PaywallAnalytics get paywallAnalytics => _FrbPaywallAnalytics(handle);
+
+  @override
+  FlowAnalytics get flowAnalytics => _FrbFlowAnalytics(handle);
+}
+
+// Starts a send of buffered events without waiting for it. The core logs a
+// failed send and never surfaces it, and the catch keeps an unexpected bridge
+// error from becoming an unhandled asynchronous error
+void _flushInBackground(frb.CoproductClientHandle handle) =>
+    unawaited(frb.flushEvents(client: handle).catchError((Object _) {}));
+
+final class _FrbPaywallAnalytics implements PaywallAnalytics {
+  _FrbPaywallAnalytics(this._handle);
+
+  final frb.CoproductClientHandle _handle;
+
+  @override
+  PaywallPresentation? beginPresentation({
+    required String paywallId,
+    required int paywallVersion,
+    String? placementFlag,
+  }) {
+    final p = frb.beginPaywallPresentation(
+      client: _handle,
+      paywallId: paywallId,
+      paywallVersion: paywallVersion,
+      placementFlag: placementFlag,
+    );
+    return PaywallPresentation(
+      presentationId: p.presentationId,
+      paywallId: p.paywallId,
+      paywallVersion: p.paywallVersion,
+      placementFlag: p.placementFlag,
+      variationKey: p.variationKey,
+      experimentId: p.experimentId,
+      entrySource: p.entrySource,
+    );
+  }
+
+  @override
+  void track(
+    PaywallPresentation presentation,
+    String eventType,
+    PaywallEventDetail detail,
+  ) => frb.trackPaywallEvent(
+    client: _handle,
+    presentation: frb.PaywallPresentation(
+      presentationId: presentation.presentationId,
+      paywallId: presentation.paywallId,
+      paywallVersion: presentation.paywallVersion,
+      placementFlag: presentation.placementFlag,
+      variationKey: presentation.variationKey,
+      experimentId: presentation.experimentId,
+      entrySource: presentation.entrySource,
+    ),
+    eventType: eventType,
+    detail: frb.PaywallEventDetail(
+      actionId: detail.actionId,
+      packageKey: detail.packageKey,
+      productId: detail.productId,
+      transactionId: detail.transactionId,
+      purchaseResult: detail.purchaseResult,
+      durationMs: detail.durationMs,
+    ),
+  );
+
+  @override
+  void flush() => _flushInBackground(_handle);
+}
+
+final class _FrbFlowAnalytics implements FlowAnalytics {
+  _FrbFlowAnalytics(this._handle);
+
+  final frb.CoproductClientHandle _handle;
+
+  @override
+  String? beginSession() => frb.beginFlowSession(client: _handle);
+
+  @override
+  void track({
+    required String eventType,
+    required String sessionId,
+    String? flowId,
+    String? screenId,
+  }) => frb.trackFlowEvent(
+    client: _handle,
+    eventType: eventType,
+    sessionId: sessionId,
+    flowId: flowId,
+    screenId: screenId,
+  );
+
+  @override
+  void notePaywallRequested(String paywallId) =>
+      frb.notePaywallRequested(client: _handle, paywallId: paywallId);
+
+  @override
+  void flush() => _flushInBackground(_handle);
 }

@@ -27,6 +27,5 @@ frb.FfiConfig ffiConfigFor(CoproductConfig config) => frb.FfiConfig(
   pollIntervalUs: config.pollInterval.inMicroseconds,
   startupTimeoutUs: config.startupTimeout.inMicroseconds,
   endpoint: config.endpoint?.toString(),
-  // Collection stays off until the public config carries the setting
-  analyticsEnabled: false,
+  analyticsEnabled: config.analyticsEnabled,
 );

@@ -7,6 +7,7 @@ import 'package:coproduct/src/paywall/paywall_client.dart';
 import 'package:coproduct/src/paywall/native_paywall_bridge.dart';
 import 'package:coproduct/src/paywall/models/paywall_snapshot.dart';
 import 'package:coproduct/src/paywall/models/entitlement.dart';
+import 'package:coproduct/src/paywall/paywall_analytics.dart';
 
 class FakeNativePaywallBridge
     implements NativePaywallBridge, PackageResolvingBridge {
@@ -225,6 +226,112 @@ class StoreProofFakeClient extends FakePaywallClient
     return const [];
   }
 }
+
+class RecordingAnalytics implements PaywallAnalytics {
+  final List<({String paywallId, int paywallVersion, String? placementFlag})>
+  begun = [];
+  final List<({String type, PaywallEventDetail detail})> events = [];
+  int flushes = 0;
+  final presentation = const PaywallPresentation(
+    presentationId: 'pres-1',
+    paywallId: 'p-1',
+    paywallVersion: 4,
+    placementFlag: 'paywall-main',
+    variationKey: 'v2',
+    experimentId: 'exp-1',
+    entrySource: 'placement',
+  );
+
+  @override
+  PaywallPresentation? beginPresentation({
+    required String paywallId,
+    required int paywallVersion,
+    String? placementFlag,
+  }) {
+    begun.add((
+      paywallId: paywallId,
+      paywallVersion: paywallVersion,
+      placementFlag: placementFlag,
+    ));
+    return presentation;
+  }
+
+  @override
+  void track(
+    PaywallPresentation presentation,
+    String eventType,
+    PaywallEventDetail detail,
+  ) => events.add((type: eventType, detail: detail));
+
+  @override
+  void flush() => flushes++;
+}
+
+/// A client that also implements the optional attribution capability
+class AttributedFakeClient extends StoreProofFakeClient
+    implements AttributedPaywallClient {
+  final List<PurchaseAttribution?> attributions = [];
+
+  @override
+  Future<List<Entitlement>> recordPurchaseWithAttribution({
+    required String appUserId,
+    required String platform,
+    required String storeProductId,
+    required String storeTransactionId,
+    required DateTime purchaseDate,
+    DateTime? expiresDate,
+    String? signedTransaction,
+    String? purchaseToken,
+    PurchaseAttribution? attribution,
+  }) {
+    attributions.add(attribution);
+    return recordPurchaseWithProof(
+      appUserId: appUserId,
+      platform: platform,
+      storeProductId: storeProductId,
+      storeTransactionId: storeTransactionId,
+      purchaseDate: purchaseDate,
+      expiresDate: expiresDate,
+      signedTransaction: signedTransaction,
+      purchaseToken: purchaseToken,
+    );
+  }
+}
+
+class ThrowingPurchaseBridge extends FakeNativePaywallBridge {
+  @override
+  Future<PurchaseResult> purchase(String productId, PackageKind kind) async =>
+      throw Exception('boom');
+}
+
+final _storeSuccess = PurchaseResult(
+  outcome: PurchaseOutcome.success,
+  transactionId: 'tx-1',
+  productId: 'premium_monthly',
+  purchaseDate: DateTime.utc(2026, 1, 1),
+);
+
+PaywallSnapshot _monthly() => buildSnapshot(
+  packages: {
+    'monthly': const PaywallPackageRef(iosProductId: 'premium_monthly'),
+  },
+);
+
+PaywallRuntime _runtimeWith({
+  required RecordingAnalytics analytics,
+  PaywallClient? client,
+  NativePaywallBridge? bridge,
+  String? placementFlag,
+}) => PaywallRuntime(
+  bridge: bridge ?? FakeNativePaywallBridge(nextPurchaseResult: _storeSuccess),
+  client: client ?? FakePaywallClient(),
+  appUserId: 'user-1',
+  setPackages: (_) async {},
+  analytics: analytics,
+  placementFlag: placementFlag,
+);
+
+const _purchaseUrl = 'coproduct-action:purchase?packageKey=monthly';
 
 void main() {
   test('onSnapshotLoaded resolves every cta concurrently', () async {
@@ -1010,4 +1117,191 @@ void main() {
       expect(client.recordedTransactionIds, ['tx-1']);
     },
   );
+
+  group('analytics', () {
+    test('onSnapshotLoaded begins a presentation for the snapshot', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(
+        analytics: analytics,
+        placementFlag: 'paywall-main',
+      );
+
+      await runtime.onSnapshotLoaded(_monthly());
+
+      expect(analytics.begun, [
+        (paywallId: 'p-1', paywallVersion: 1, placementFlag: 'paywall-main'),
+      ]);
+    });
+
+    test('a page that loads again records no second impression', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(analytics: analytics);
+
+      await runtime.onSnapshotLoaded(_monthly());
+      await runtime.onSnapshotLoaded(_monthly());
+
+      expect(analytics.begun, hasLength(1));
+    });
+
+    test('nothing is reported without analytics', () async {
+      final client = AttributedFakeClient();
+      final runtime = PaywallRuntime(
+        bridge: FakeNativePaywallBridge(nextPurchaseResult: _storeSuccess),
+        client: client,
+        appUserId: 'user-1',
+        setPackages: (_) async {},
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+      runtime.close();
+
+      expect(client.attributions, isEmpty);
+      expect(client.proofs.map((p) => p.$1), ['tx-1']);
+    });
+
+    test('a purchase carries the attribution', () async {
+      final analytics = RecordingAnalytics();
+      final client = AttributedFakeClient();
+      final runtime = _runtimeWith(analytics: analytics, client: client);
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+
+      final sent = client.attributions.single!;
+      expect(sent.paywallId, 'p-1');
+      expect(sent.paywallVersion, 4);
+      expect(sent.presentationId, 'pres-1');
+      expect(sent.variationKey, 'v2');
+      expect(sent.experimentId, 'exp-1');
+    });
+
+    test('a client without the attribution capability still records', () async {
+      final analytics = RecordingAnalytics();
+      final client = StoreProofFakeClient();
+      final runtime = _runtimeWith(analytics: analytics, client: client);
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+
+      expect(client.proofs.map((p) => p.$1), ['tx-1']);
+    });
+
+    test('the tap, the result and the close are reported once', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(analytics: analytics);
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+      await runtime.handleNavigationRequest('coproduct-action:dismiss');
+      runtime.close();
+
+      expect(analytics.events.map((e) => e.type), [
+        'paywall_action_tapped',
+        'purchase_result',
+        'paywall_action_tapped',
+        'paywall_closed',
+      ]);
+      expect(analytics.events[0].detail.actionId, 'purchase');
+      expect(analytics.events[0].detail.packageKey, 'monthly');
+      expect(analytics.events[1].detail.purchaseResult, 'success');
+      expect(analytics.events[1].detail.productId, 'premium_monthly');
+      expect(analytics.events[1].detail.transactionId, 'tx-1');
+      expect(analytics.events[2].detail.actionId, 'dismiss');
+      expect(analytics.events[3].detail.durationMs, greaterThanOrEqualTo(0));
+      expect(analytics.flushes, greaterThanOrEqualTo(4));
+    });
+
+    test('a cancelled purchase is reported as cancel', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(
+        analytics: analytics,
+        bridge: FakeNativePaywallBridge(
+          nextPurchaseResult: const PurchaseResult(
+            outcome: PurchaseOutcome.cancelled,
+          ),
+        ),
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+
+      expect(analytics.events[1].detail.purchaseResult, 'cancel');
+    });
+
+    test('a pending purchase sends no purchase_result', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(
+        analytics: analytics,
+        bridge: FakeNativePaywallBridge(
+          nextPurchaseResult: const PurchaseResult(
+            outcome: PurchaseOutcome.pending,
+          ),
+        ),
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+
+      expect(analytics.events.map((e) => e.type), ['paywall_action_tapped']);
+    });
+
+    test('a package with no product id is reported as fail', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(analytics: analytics);
+      await runtime.onSnapshotLoaded(buildSnapshot());
+
+      await runtime.handleNavigationRequest(_purchaseUrl);
+
+      expect(analytics.events[1].type, 'purchase_result');
+      expect(analytics.events[1].detail.purchaseResult, 'fail');
+      expect(analytics.events[1].detail.packageKey, 'monthly');
+    });
+
+    test('a throwing bridge is reported as fail and still throws', () async {
+      final analytics = RecordingAnalytics();
+      final runtime = _runtimeWith(
+        analytics: analytics,
+        bridge: ThrowingPurchaseBridge(),
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await expectLater(
+        runtime.handleNavigationRequest(_purchaseUrl),
+        throwsException,
+      );
+
+      expect(analytics.events.map((e) => e.type), [
+        'paywall_action_tapped',
+        'purchase_result',
+      ]);
+      expect(analytics.events[1].detail.purchaseResult, 'fail');
+    });
+
+    test('a restore records no attribution', () async {
+      final analytics = RecordingAnalytics();
+      final client = AttributedFakeClient();
+      final runtime = _runtimeWith(
+        analytics: analytics,
+        client: client,
+        bridge: FakeNativePaywallBridge(
+          restoredTransactions: [
+            RestoredTransaction(
+              transactionId: 'tx-9',
+              productId: 'premium_monthly',
+              purchaseDate: DateTime.utc(2026, 1, 1),
+            ),
+          ],
+        ),
+      );
+      await runtime.onSnapshotLoaded(_monthly());
+
+      await runtime.handleNavigationRequest('coproduct-action:restore');
+
+      expect(client.attributions, isEmpty);
+      expect(client.proofs.map((p) => p.$1), ['tx-9']);
+      expect(analytics.events.map((e) => e.type), ['paywall_action_tapped']);
+      expect(analytics.events.single.detail.actionId, 'restore');
+    });
+  });
 }

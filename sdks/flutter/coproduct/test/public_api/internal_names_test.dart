@@ -25,5 +25,11 @@ void main() {
     expect(snapshotCache, isNotNull);
     expect(snapshotCacheKey, isNotNull);
     expect(snapshotTtl, isNotNull);
+    expect(PaywallAnalytics, isNotNull);
+    expect(FlowAnalytics, isNotNull);
+    expect(PaywallPresentation, isNotNull);
+    expect(PaywallEventDetail, isNotNull);
+    expect(paywallAnalyticsOf, isNotNull);
+    expect(flowAnalyticsOf, isNotNull);
   });
 }

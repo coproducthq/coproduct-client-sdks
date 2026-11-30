@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../coproduct_client.dart'
+    as base
+    show currentCoproductClient, flowAnalyticsOf;
 import 'coproduct_client.dart';
 import 'debug_flow_drawer.dart';
 import 'flow_runtime.dart';
@@ -117,6 +120,7 @@ class _CoproductOnboardingFlowState extends State<CoproductOnboardingFlow> {
       onOpenUrl: widget.onOpenUrl,
       onShowPaywall: widget.onShowPaywall,
       onNativeOperation: widget.onNativeOperation,
+      analytics: base.flowAnalyticsOf(base.currentCoproductClient()),
     );
 
     final html = runtime.buildShellHtml(

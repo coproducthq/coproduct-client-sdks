@@ -6,6 +6,7 @@ import 'package:coproduct/src/onboarding/flow_runtime.dart';
 import 'package:coproduct/src/onboarding/local_progress_store.dart';
 import 'package:coproduct/src/onboarding/models/onboarding_flow_graph.dart';
 import 'package:coproduct/src/onboarding/coproduct_client.dart';
+import 'package:coproduct/src/paywall/paywall_analytics.dart';
 
 class FakeCoproductClient implements CoproductClient {
   final Map<String, String> flags;
@@ -31,6 +32,40 @@ class FakeCoproductClient implements CoproductClient {
   Future<void> refresh() async {
     refreshCallCount++;
   }
+}
+
+class FakeFlowAnalytics implements FlowAnalytics {
+  final List<
+    ({String eventType, String sessionId, String? flowId, String? screenId})
+  >
+  tracked = [];
+  final List<String> order = [];
+  int flushes = 0;
+
+  @override
+  String? beginSession() => 'session-1';
+
+  @override
+  void track({
+    required String eventType,
+    required String sessionId,
+    String? flowId,
+    String? screenId,
+  }) {
+    tracked.add((
+      eventType: eventType,
+      sessionId: sessionId,
+      flowId: flowId,
+      screenId: screenId,
+    ));
+    order.add('track:$eventType');
+  }
+
+  @override
+  void notePaywallRequested(String paywallId) => order.add('note:$paywallId');
+
+  @override
+  void flush() => flushes++;
 }
 
 void main() {
@@ -320,4 +355,86 @@ void main() {
       completer.complete({'status': 'ok'});
     },
   );
+
+  group('analytics', () {
+    FlowRuntime runtimeWith(
+      FakeFlowAnalytics analytics, {
+      PaywallCallback? onShowPaywall,
+    }) => FlowRuntime(
+      client: FakeCoproductClient(flows: {'f-1': graph}),
+      progressStore: LocalProgressStore(),
+      flowId: 'f-1',
+      flowVersion: 1,
+      analytics: analytics,
+      onShowPaywall: onShowPaywall,
+    );
+
+    test('flow_started is reported once however often the shell is built', () {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+      expect(analytics.tracked.map((t) => t.eventType), ['flow_started']);
+      expect(analytics.tracked.single.sessionId, 'session-1');
+      expect(analytics.tracked.single.flowId, 'f-1');
+    });
+
+    for (final event in [
+      'screen_viewed',
+      'action_tapped',
+      'flow_completed',
+      'flow_dismissed',
+    ]) {
+      test(
+        '$event is reported with the flow and screen, never the answers',
+        () async {
+          final analytics = FakeFlowAnalytics();
+          final runtime = runtimeWith(analytics);
+          runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+          await runtime.handleNavigationRequest(
+            'coproduct-action:track?event=$event&screenId=welcome',
+          );
+
+          final sent = analytics.tracked[1];
+          expect(sent.eventType, event);
+          expect(sent.sessionId, 'session-1');
+          expect(sent.flowId, 'f-1');
+          expect(sent.screenId, 'welcome');
+          expect(analytics.flushes, greaterThan(0));
+        },
+      );
+    }
+
+    test('a track event outside the four is not reported', () async {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+      await runtime.handleNavigationRequest(
+        'coproduct-action:track?event=custom_thing&screenId=welcome',
+      );
+
+      expect(analytics.tracked.map((t) => t.eventType), ['flow_started']);
+    });
+
+    test(
+      'the requested paywall is noted before the host callback runs',
+      () async {
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(
+          analytics,
+          onShowPaywall: (_) async => analytics.order.add('callback'),
+        );
+
+        await runtime.handleNavigationRequest(
+          'coproduct-action:showPaywall?paywallId=pw_1',
+        );
+
+        expect(analytics.order, ['note:pw_1', 'callback']);
+      },
+    );
+  });
 }

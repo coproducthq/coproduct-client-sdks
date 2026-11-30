@@ -14,3 +14,21 @@ const Object snapshotCacheKey = Object();
 
 /// Mirrors the paywall snapshot cache lifetime
 const Object snapshotTtl = Object();
+
+/// Mirrors the paywall analytics seam
+class PaywallAnalytics {}
+
+/// Mirrors the onboarding analytics seam
+class FlowAnalytics {}
+
+/// Mirrors the paywall presentation record
+class PaywallPresentation {}
+
+/// Mirrors the paywall event detail record
+class PaywallEventDetail {}
+
+/// Mirrors the function that resolves a client's paywall analytics
+const Object paywallAnalyticsOf = Object();
+
+/// Mirrors the function that resolves a client's onboarding analytics
+const Object flowAnalyticsOf = Object();
