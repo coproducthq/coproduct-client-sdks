@@ -21,6 +21,7 @@ fn an_empty_and_matches_everyone() {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     }];
     let snapshot = snapshot_with_flags(vec![flag]);
 

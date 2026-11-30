@@ -21,6 +21,7 @@ fn flag_with_coverage(coverage: u32) -> Flag {
                 variation: "on".into(),
             },
             description: None,
+            bucket_by: None,
         }],
         prerequisites: vec![],
         experiment: None,

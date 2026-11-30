@@ -9,6 +9,20 @@ use serde_json::Value;
 use super::coverage::{Coverage, deserialize_coverage};
 use super::segment::Segment;
 
+/// Which identifier seeds a rule's bucket. A rule without the field uses the
+/// targeting key, the only behavior before the field existed. `AnonymousId` keeps
+/// a user in one arm across `identify`. A value this build does not recognize is
+/// `Unknown`, and the rule walker skips a rule that carries it, so a newer
+/// bucketing mode never moves a user by a different identifier on an older SDK
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BucketBy {
+    TargetingKey,
+    AnonymousId,
+    #[serde(other)]
+    Unknown,
+}
+
 /// One targeting rule.
 ///
 /// Wire-format casing: snake_case field names inside the rule tree (this
@@ -23,6 +37,8 @@ pub struct TargetingRule {
     pub rollout: Rollout,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bucket_by: Option<BucketBy>,
 }
 
 /// Whether a condition tree contains anything this SDK build cannot evaluate:

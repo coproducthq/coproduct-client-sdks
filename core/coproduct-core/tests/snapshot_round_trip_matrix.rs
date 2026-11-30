@@ -137,6 +137,7 @@ fn targeting_rule_full_round_trip() {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     });
 }
 

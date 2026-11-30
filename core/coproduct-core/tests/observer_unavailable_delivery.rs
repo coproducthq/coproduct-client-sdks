@@ -109,6 +109,7 @@ fn bool_flag_unusable_in_us() -> coproduct_core::snapshot::Flag {
                 variation: "mistyped".to_string(),
             },
             description: None,
+            bucket_by: None,
         }],
         prerequisites: Vec::new(),
         experiment: None,

@@ -75,3 +75,16 @@ fn missing_optional_arrays_default_to_empty() {
     assert!(flag.enabled, "enabled should default to true");
     assert!(!flag.is_paused, "isPaused should default to false");
 }
+
+#[test]
+fn targeting_rule_tolerates_unknown_field() {
+    let wire = r#"{
+        "rule_id": "a1b2c3d4-e5f6-4789-a012-3456789abcde",
+        "condition": { "type": "always" },
+        "coverage": 10000,
+        "rollout": { "type": "variation", "variation": "on" },
+        "futureRuleField": { "anything": [1, 2, 3] }
+    }"#;
+    let rule: coproduct_core::snapshot::TargetingRule = serde_json::from_str(wire).unwrap();
+    assert_eq!(rule.bucket_by, None);
+}

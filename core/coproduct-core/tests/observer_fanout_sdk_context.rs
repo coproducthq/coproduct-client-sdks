@@ -39,6 +39,7 @@ fn country_us_flag() -> coproduct_core::snapshot::Flag {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     }];
     flag
 }
