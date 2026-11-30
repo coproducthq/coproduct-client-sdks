@@ -14,7 +14,7 @@ mod variation;
 
 pub use crate::condition::evaluate_condition;
 pub use coverage::{Coverage, coalesce_coverage_value, deserialize_coverage};
-pub use flag::{Flag, FlagType, Prerequisite};
+pub use flag::{Flag, FlagExperiment, FlagType, Prerequisite};
 pub use outcome::ConditionOutcome;
 pub use rule::{BucketBy, Condition, Operator, Rollout, TargetingRule, WeightedVariation};
 // Internal evaluation helper, not part of the public snapshot API

@@ -88,3 +88,21 @@ fn targeting_rule_tolerates_unknown_field() {
     let rule: coproduct_core::snapshot::TargetingRule = serde_json::from_str(wire).unwrap();
     assert_eq!(rule.bucket_by, None);
 }
+
+#[test]
+fn a_flag_experiment_reads_only_the_full_shape_and_never_fails_the_snapshot() {
+    let flag = |experiment: &str| -> coproduct_core::snapshot::Flag {
+        serde_json::from_str(&format!(
+            r#"{{ "key": "p", "type": "STRING", "variations": [], "experiment": {experiment} }}"#
+        ))
+        .unwrap()
+    };
+    let full =
+        flag(r#"{ "id": "e", "ruleId": "r", "armVariationKeys": ["v1", "v2"], "added": true }"#);
+    let info = full.experiment_info().unwrap();
+    assert_eq!((info.id.as_str(), info.rule_id.as_str()), ("e", "r"));
+    assert_eq!(info.arm_variation_keys, ["v1", "v2"]);
+    assert_eq!(flag("null").experiment_info(), None);
+    assert_eq!(flag(r#"{ "id": "e" }"#).experiment_info(), None);
+    assert_eq!(flag(r#""unexpected""#).experiment_info(), None);
+}

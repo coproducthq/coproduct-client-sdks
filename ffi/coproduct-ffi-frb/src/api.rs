@@ -363,6 +363,8 @@ impl FfiConfig {
             )),
             anonymous_id: None,
             endpoint: self.endpoint,
+            // Collection stays off until the host config carries the setting
+            analytics_enabled: false,
         }
     }
 }

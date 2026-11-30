@@ -7,13 +7,17 @@ use std::time::Duration;
 /// through its own setter, so they are not fields here. Host-behavior settings
 /// such as foreground refresh live on the host-facing configs rather than this
 /// one. `poll_interval`, `startup_timeout`, and `endpoint` are checked by
-/// `validate_config`; `anonymous_id` seeds cold-start identity
+/// `validate_config`; `anonymous_id` seeds cold-start identity. `analytics_enabled`
+/// is read at `initialize` to start analytics collection on or off
 #[derive(Clone)]
 pub struct CoproductConfig {
     pub poll_interval: Option<Duration>,
     pub startup_timeout: Option<Duration>,
     pub anonymous_id: Option<String>,
     pub endpoint: Option<String>,
+    /// Whether the SDK records and sends analytics events. A host app turns this
+    /// off until the user consents
+    pub analytics_enabled: bool,
 }
 
 // Note: `#[derive(Default)]` is not used because some fields have non-None
@@ -25,6 +29,7 @@ impl Default for CoproductConfig {
             startup_timeout: Some(Duration::from_secs(3)),
             anonymous_id: None,
             endpoint: None,
+            analytics_enabled: true,
         }
     }
 }
