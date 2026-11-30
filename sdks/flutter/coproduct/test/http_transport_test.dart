@@ -42,6 +42,41 @@ class _GatedClient extends http.BaseClient {
   }
 }
 
+/// A client that ignores the abort trigger and settles each request only when
+/// the test releases its url, so several sends can be held active at once
+class _PerRequestGatedClient extends http.BaseClient {
+  int active = 0;
+  bool closedWhileActive = false;
+  bool closed = false;
+  final Map<String, Completer<http.StreamedResponse>> _gates = {};
+
+  Completer<http.StreamedResponse> _gate(String url) =>
+      _gates.putIfAbsent(url, Completer<http.StreamedResponse>.new);
+
+  void release(String url, int status) {
+    final gate = _gate(url);
+    if (!gate.isCompleted) {
+      gate.complete(http.StreamedResponse(Stream<List<int>>.empty(), status));
+    }
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    active++;
+    try {
+      return await _gate(request.url.toString()).future;
+    } finally {
+      active--;
+    }
+  }
+
+  @override
+  void close() {
+    if (active > 0) closedWhileActive = true;
+    closed = true;
+  }
+}
+
 void main() {
   test('maps a GET request and a 200 response across the boundary', () async {
     late http.Request captured;
@@ -209,26 +244,10 @@ void main() {
       throwsA(isA<TimeoutException>()),
     );
 
-    // A second request on the same transport succeeds once the aborted send has
-    // unwound, proving the abort did not tear down the reused client. The single
-    // request guard rejects it until the prior send settles, so retry briefly
-    frb.HttpResponse? resp;
-    for (var attempt = 0; attempt < 100 && resp == null; attempt++) {
-      try {
-        resp = await transport.request(
-          frb.HttpRequest(
-            method: frb.HttpMethod.get_,
-            url: '$base/ok',
-            headers: const [],
-            body: null,
-          ),
-        );
-      } on StateError {
-        await Future<void>.delayed(Duration.zero);
-      }
-    }
-    expect(resp, isNotNull);
-    expect(resp!.status, 200);
+    // A second request on the same transport succeeds, proving the abort did
+    // not tear down the reused client
+    final resp = await transport.request(_get('$base/ok'));
+    expect(resp.status, 200);
     expect(utf8.decode(resp.body), 'ok');
   });
 
@@ -310,45 +329,132 @@ void main() {
     },
   );
 
+  test('two overlapping requests both complete', () async {
+    final client = _PerRequestGatedClient();
+    final transport = HttpTransport(
+      client: client,
+      requestTimeout: const Duration(seconds: 5),
+    );
+    final first = transport.request(_get('https://h/snapshot'));
+    final second = transport.request(_post('https://h/events'));
+    await Future<void>.delayed(Duration.zero);
+    expect(client.active, 2); // both sends run at once
+
+    // Settle them out of order so neither depends on the other finishing first
+    client.release('https://h/events', 202);
+    client.release('https://h/snapshot', 200);
+    expect((await second).status, 202);
+    expect((await first).status, 200);
+    await transport.dispose();
+    expect(client.closed, isTrue);
+  });
+
+  test('dispose aborts every in-flight request then closes', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close());
+    var connections = 0;
+    final bothReceived = Completer<void>();
+    server.listen((socket) {
+      var counted = false;
+      socket.listen((_) {
+        if (counted) return;
+        counted = true;
+        connections++;
+        if (connections == 2 && !bothReceived.isCompleted) {
+          bothReceived.complete();
+        }
+      });
+    });
+    // A long timeout so only dispose can end the requests within the test window
+    final transport = HttpTransport(
+      requestTimeout: const Duration(seconds: 30),
+    );
+    final base = 'http://${server.address.host}:${server.port}';
+    final first = transport.request(_get('$base/a'));
+    final second = transport.request(_get('$base/b'));
+    // Listen now so the aborted requests' errors are never unhandled
+    final firstSettled = expectLater(first, throwsA(anything));
+    final secondSettled = expectLater(second, throwsA(anything));
+    await bothReceived.future.timeout(const Duration(seconds: 5));
+
+    await transport.dispose().timeout(const Duration(seconds: 5));
+    await firstSettled;
+    await secondSettled;
+  });
+
   test(
-    'a second request is rejected while the prior send is still unwinding',
+    'dispose waits for every underlying send to settle before closing',
     () async {
-      // The gated client ignores the abort trigger, so after the first request's
-      // caller-facing timeout its underlying send is still active
-      final client = _GatedClient();
+      // The gated client ignores the abort trigger, so both sends stay active
+      // after their caller-facing timeouts fire
+      final client = _PerRequestGatedClient();
       final transport = HttpTransport(
         client: client,
         requestTimeout: const Duration(milliseconds: 20),
       );
-      final first = transport.request(
-        frb.HttpRequest(
-          method: frb.HttpMethod.get_,
-          url: 'https://h/a',
-          headers: const [],
-          body: null,
-        ),
+      final firstSettled = expectLater(
+        transport.request(_get('https://h/a')),
+        throwsA(isA<TimeoutException>()),
       );
-      final firstSettled = expectLater(first, throwsA(isA<TimeoutException>()));
+      final secondSettled = expectLater(
+        transport.request(_get('https://h/b')),
+        throwsA(isA<TimeoutException>()),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(client.sendActive, isTrue); // the first send is still unwinding
+      expect(client.active, 2);
 
-      // A second request must be rejected because the first send has not settled,
-      // so it cannot overwrite the shutdown bookkeeping the first send relies on
-      await expectLater(
-        transport.request(
-          frb.HttpRequest(
-            method: frb.HttpMethod.get_,
-            url: 'https://h/b',
-            headers: const [],
-            body: null,
-          ),
-        ),
-        throwsA(isA<StateError>()),
-      );
+      var disposed = false;
+      final disposing = transport.dispose().then((_) => disposed = true);
+      client.release('https://h/a', 200);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(disposed, isFalse); // the second send is still running
+      expect(client.closed, isFalse);
 
-      client.release(); // the first send settles
+      client.release('https://h/b', 200);
+      await disposing;
+      expect(client.closed, isTrue);
+      expect(client.closedWhileActive, isFalse);
       await firstSettled;
-      await transport.dispose();
+      await secondSettled;
     },
   );
+
+  test('a request after dispose throws', () async {
+    final transport = HttpTransport(
+      requestTimeout: const Duration(seconds: 1),
+      client: MockClient((req) async => http.Response('', 200)),
+    );
+    await transport.dispose();
+    await expectLater(
+      transport.request(_get('https://h/x')),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('a request that fails setup leaves the transport usable', () async {
+    final transport = HttpTransport(
+      requestTimeout: const Duration(seconds: 1),
+      client: MockClient((req) async => http.Response('', 200)),
+    );
+    await expectLater(
+      transport.request(_get('http://[bad')),
+      throwsA(isA<FormatException>()),
+    );
+    expect((await transport.request(_get('https://h/x'))).status, 200);
+    await transport.dispose().timeout(const Duration(seconds: 5));
+  });
 }
+
+frb.HttpRequest _get(String url) => frb.HttpRequest(
+  method: frb.HttpMethod.get_,
+  url: url,
+  headers: const [],
+  body: null,
+);
+
+frb.HttpRequest _post(String url) => frb.HttpRequest(
+  method: frb.HttpMethod.post,
+  url: url,
+  headers: const [],
+  body: Uint8List.fromList([1]),
+);
