@@ -20,7 +20,8 @@ pub const MAX_BATCH_SIZE: usize = 50;
 /// Most serialized event bytes in one request. Keeps the body under the
 /// server's 131072 byte limit
 pub const MAX_BATCH_BYTES: usize = 100_000;
-/// Most requests in one flush
+/// Most requests in one pass of a flush. A flush runs one more pass when a
+/// caller asked to flush while it was sending
 pub const MAX_BATCHES_PER_FLUSH: usize = 4;
 /// How long a note that onboarding asked for a paywall stays valid
 pub const PAYWALL_ENTRY_TTL: Duration = Duration::from_secs(600);
