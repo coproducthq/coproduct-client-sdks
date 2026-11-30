@@ -6,6 +6,20 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 probe="$root/scripts/audit/rule_field_probe.rs.txt"
 status=0
+worktree=""
+
+# Remove the temporary worktree on any exit, including an interrupt or a
+# failed command, so an aborted run leaves no registered worktree behind
+cleanup() {
+  if [[ -n "$worktree" ]]; then
+    git worktree remove --force "$worktree" 2>/dev/null || true
+    rm -rf "$worktree"
+    worktree=""
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 for tag in "$@"; do
   if git grep -q "deny_unknown_fields" "$tag" -- core ffi; then
@@ -22,7 +36,7 @@ for tag in "$@"; do
     echo "FAIL $tag did not parse the probe rule"
     status=1
   fi
-  git worktree remove --force "$worktree"
+  cleanup
 done
 
 exit "$status"
