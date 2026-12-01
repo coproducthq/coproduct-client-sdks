@@ -698,7 +698,7 @@ You can still pass your own `appUserId`. If you do, make it a random UUID (versi
 
 ## **Analytics events**
 
-The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`. If you set your own `endpoint`, it sends events there too.
+The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
 
 Onboarding events:
 
@@ -750,7 +750,7 @@ Pass `placementFlag` to the paywall, with the key of the flag that chose it. Imp
 
 A custom onboarding `CoproductClient` records events through the shared core unless it sets `flowAnalytics`.
 
-Set `version` on the `OnboardingFlowGraph` your adapter returns, using the version of the published flow. Without it, `answer_selected` is never recorded, because the core holds answers until it knows the flow version.
+Set `version` on the `OnboardingFlowGraph` your adapter returns, using the version of the published flow. Without it, `answer_selected` is recorded only when the snapshot lists the flow's version, because the core holds answers until it knows the flow version.
 
 ## **Feature flags**
 
