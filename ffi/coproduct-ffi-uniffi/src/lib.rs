@@ -808,7 +808,7 @@ impl From<coproduct_core::client::PaywallPresentation> for PaywallPresentation {
         Self {
             presentation_id: p.presentation_id,
             paywall_id: p.paywall_id,
-            paywall_version: p.paywall_version as i32,
+            paywall_version: i32::try_from(p.paywall_version).unwrap_or(i32::MAX),
             placement_flag: p.placement_flag,
             variation_key: p.variation_key,
             experiment_id: p.experiment_id,
