@@ -405,6 +405,9 @@ object Coproduct {
         }
     }
 
+    /** The default client, or null before [initialize] completes or after [shutdown]. */
+    internal fun defaultClientOrNull(): CoproductClient? = synchronized(lock) { defaultInstance?.client }
+
     private fun currentLocationMonitor(): LocationMonitor? =
         synchronized(lock) { defaultInstance?.locationMonitor }
 }

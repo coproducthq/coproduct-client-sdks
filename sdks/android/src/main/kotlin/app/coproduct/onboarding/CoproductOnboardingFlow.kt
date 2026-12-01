@@ -8,6 +8,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import androidx.activity.result.ActivityResultCaller
+import app.coproduct.paywall.FfiFlowAnalytics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -86,6 +87,9 @@ class CoproductOnboardingFlow(
             onShowPaywall = onShowPaywall,
             onNativeOperation = onNativeOperation,
             requestPermission = permissionRequester,
+            // A host adapter that supplies none still reports to the default
+            // client's shared core
+            analytics = client.flowAnalytics ?: FfiFlowAnalytics(),
         )
         runtime = newRuntime
 
