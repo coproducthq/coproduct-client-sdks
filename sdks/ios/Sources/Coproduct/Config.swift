@@ -31,6 +31,10 @@ public struct CoproductConfig: Sendable {
     /// Re-poll immediately when the app returns to foreground. Default true
     public var pollOnForeground: Bool
 
+    /// Send onboarding and paywall analytics events. Default true. Turn it off
+    /// at runtime with `Coproduct.setAnalyticsEnabled(_:)`
+    public var analyticsEnabled: Bool
+
     /// OpenFeature evaluation listener. Forwarded to the client after init when set
     public var evaluationListener: (any EvaluationListener)?
 
@@ -53,6 +57,7 @@ public struct CoproductConfig: Sendable {
         secureStore: (any HostSecureStore)? = nil,
         endpoint: String? = nil,
         pollOnForeground: Bool = true,
+        analyticsEnabled: Bool = true,
         evaluationListener: (any EvaluationListener)? = nil,
         requestTimeout: TimeInterval? = nil,
         apiBaseUrl: String = "https://api.coproduct.app"
@@ -64,6 +69,7 @@ public struct CoproductConfig: Sendable {
         self.secureStore = secureStore
         self.endpoint = endpoint
         self.pollOnForeground = pollOnForeground
+        self.analyticsEnabled = analyticsEnabled
         self.evaluationListener = evaluationListener
         self.requestTimeout = requestTimeout
         self.apiBaseUrl = apiBaseUrl

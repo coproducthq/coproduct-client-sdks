@@ -69,6 +69,17 @@ public enum Coproduct {
         }
     }
 
+    /// Turn analytics collection on or off at runtime. Turning it off discards
+    /// buffered events. The SDK does not store the choice. A call before
+    /// initialize logs and does nothing.
+    public static func setAnalyticsEnabled(_ enabled: Bool) {
+        guard let client = Instances.shared.defaultInstance() else {
+            logIdentityBeforeInitialize("setAnalyticsEnabled")
+            return
+        }
+        client.setAnalyticsEnabled(enabled: enabled)
+    }
+
     /// Clear the identified user and return to an anonymous identity.
     /// Fire-and-forget; a call before initialize logs and does nothing.
     public static func signOut() {
@@ -996,7 +1007,8 @@ private func toFfiConfig(_ config: CoproductConfig) throws -> FfiConfig {
         startupTimeoutSecs: safeUInt64Seconds(config.startupTimeout, field: "startupTimeout"),
         anonymousId: config.anonymousId,
         endpoint: config.endpoint,
-        pollOnForeground: config.pollOnForeground
+        pollOnForeground: config.pollOnForeground,
+        analyticsEnabled: config.analyticsEnabled
     )
 }
 
