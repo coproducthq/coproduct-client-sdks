@@ -78,6 +78,9 @@ const KEY_TOTAL_LEN: usize = KEY_PREFIX.len() + KEY_BODY_LEN;
 /// into an error where it could reach logs
 const REDACTED_KEY_PREFIX: &str = "(redacted)";
 const DEFAULT_ENDPOINT: &str = "https://sdk.coproduct.app";
+/// Where analytics events go when the host sets no endpoint. A host that sets
+/// its own endpoint receives events there too
+const DEFAULT_EVENTS_ENDPOINT: &str = "https://events.coproduct.app";
 /// Consecutive poll failures before the provider moves from Retrying to Stale
 const RETRY_BUDGET: u32 = 5;
 /// How many flows' noted versions the client remembers. The oldest note goes
@@ -119,6 +122,8 @@ pub struct CoproductClient {
     /// Credentials and polling inputs shared with each `poll_now` invocation
     sdk_key: String,
     endpoint: String,
+    /// Base URL analytics batches are posted to
+    events_endpoint: String,
     user_agent: String,
     cache_dir: String,
     transport: Arc<dyn Transport>,
@@ -277,6 +282,10 @@ impl CoproductClient {
             .endpoint
             .clone()
             .unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
+        let events_endpoint = config
+            .endpoint
+            .clone()
+            .unwrap_or_else(|| DEFAULT_EVENTS_ENDPOINT.to_string());
         let state = Arc::new(ProviderStateCell::new(initial_state));
         let in_flight = Arc::new(Mutex::new(false));
         let failures = Arc::new(Mutex::new(0));
@@ -317,6 +326,7 @@ impl CoproductClient {
             identity_writer,
             sdk_key,
             endpoint,
+            events_endpoint,
             user_agent,
             cache_dir,
             transport,
@@ -592,6 +602,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(store)),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -788,6 +799,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -937,6 +949,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -968,6 +981,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -1828,6 +1842,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir,
             transport: Arc::new(NoopTransport),
@@ -2042,7 +2057,7 @@ impl CoproductClient {
         }
         self.analytics
             .flush(&FlushTarget {
-                endpoint: self.endpoint.clone(),
+                endpoint: self.events_endpoint.clone(),
                 sdk_key: self.sdk_key.clone(),
                 user_agent: self.user_agent.clone(),
                 transport: self.transport.clone(),

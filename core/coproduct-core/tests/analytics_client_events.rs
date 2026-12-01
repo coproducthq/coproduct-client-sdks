@@ -595,3 +595,38 @@ async fn a_shut_down_client_leaves_the_events_of_the_client_that_replaced_it() {
     assert_eq!(EventBuffer::open(file, 1_000).len(), 2);
     new.shutdown().await;
 }
+
+/// The URL of every event batch the transport received
+fn event_urls(transport: &RecordingTransport) -> Vec<String> {
+    transport
+        .0
+        .lock()
+        .iter()
+        .filter(|r| r.url.ends_with("/v1/events"))
+        .map(|r| r.url.clone())
+        .collect()
+}
+
+async fn sent_paywall_batch(config: CoproductConfig) -> Vec<String> {
+    let (client, transport, _dir) = client(config).await;
+    let presentation = client.begin_paywall_presentation("pw_1", 1, None);
+    client.track_paywall_event(&presentation, "paywall_closed", &Default::default());
+    client.flush_events().await;
+    event_urls(&transport)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn events_go_to_the_events_host_by_default() {
+    let urls = sent_paywall_batch(CoproductConfig::default()).await;
+    assert_eq!(urls, vec!["https://events.coproduct.app/v1/events"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn events_follow_an_endpoint_the_host_sets() {
+    let urls = sent_paywall_batch(CoproductConfig {
+        endpoint: Some("http://127.0.0.1:8788".to_string()),
+        ..CoproductConfig::default()
+    })
+    .await;
+    assert_eq!(urls, vec!["http://127.0.0.1:8788/v1/events"]);
+}

@@ -51,7 +51,9 @@ final class CoproductConfig {
 
   /// The Coproduct endpoint the SDK downloads flags from.
   ///
-  /// Leave it null to use Coproduct's endpoint. An override must use `http`
+  /// Leave it null to use Coproduct's endpoint, and analytics events go to
+  /// Coproduct's events endpoint. An override also receives the analytics
+  /// events. An override must use `http`
   /// or `https`, include a host, and have no query or fragment. Trailing
   /// slashes are removed
   final Uri? endpoint;
