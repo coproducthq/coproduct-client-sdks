@@ -40,8 +40,11 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_free_coproductclient(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_add_evaluation_hook(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_add_handler(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_flow_session(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_paywall_presentation(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_current_flag_values(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_effective_poll_interval_secs(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_flush_events(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_bool(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_bool_details(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_int(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -57,6 +60,9 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_string_list(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_string_list_details(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_identify(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_flow_version(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_paywall_requested(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_placement_read(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_bool(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_bundle(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_int(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -66,6 +72,7 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_poll_now(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_previous_anonymous_id(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_remove_attributes(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_analytics_enabled(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_auto_populated_attributes(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_context(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_evaluation_listener(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -73,6 +80,9 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_sign_out(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_snapshot_view(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_state(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_answers(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_event(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_paywall_event(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_update_attributes(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_clone_evaluationcontexthandle(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_fn_free_evaluationcontexthandle(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -205,8 +215,11 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_bundleobservation_seed(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_evaluation_hook(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_handler(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_current_flag_values(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_effective_poll_interval_secs(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool_details(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_int(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -222,6 +235,9 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_string_list(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_string_list_details(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_identify(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bool(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bundle(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_int(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -231,6 +247,7 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_poll_now(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_previous_anonymous_id(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_remove_attributes(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_auto_populated_attributes(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_context(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_evaluation_listener(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
@@ -238,6 +255,9 @@ class NativeCoproductFfiUniffi : public jsi::HostObject {
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_sign_out(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_snapshot_view(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_state(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
+    jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_update_attributes(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_evaluationcontexthandle_get_attribute(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);
     jsi::Value cpp_uniffi_coproduct_ffi_uniffi_checksum_method_evaluationcontexthandle_set_attribute(jsi::Runtime& rt, const jsi::Value& thisVal, const jsi::Value* args, size_t count);

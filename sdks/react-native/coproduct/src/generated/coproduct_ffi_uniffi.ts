@@ -32,6 +32,7 @@ import {
   FfiConverterArrayBuffer,
   FfiConverterBool,
   FfiConverterFloat64,
+  FfiConverterInt32,
   FfiConverterInt64,
   FfiConverterMap,
   FfiConverterObject,
@@ -868,6 +869,7 @@ export type FfiConfig = {
   anonymousId?: string;
   endpoint?: string;
   pollOnForeground: boolean;
+  analyticsEnabled: boolean;
 };
 
 /**
@@ -895,6 +897,7 @@ const FfiConverterTypeFfiConfig = (() => {
         anonymousId: FfiConverterOptionalString.readFromCursor(c),
         endpoint: FfiConverterOptionalString.readFromCursor(c),
         pollOnForeground: FfiConverterBool.readFromCursor(c),
+        analyticsEnabled: FfiConverterBool.readFromCursor(c),
       };
     }
     writeIntoCursor(value: TypeName, c: Cursor): void {
@@ -903,6 +906,7 @@ const FfiConverterTypeFfiConfig = (() => {
       FfiConverterOptionalString.writeIntoCursor(value.anonymousId, c);
       FfiConverterOptionalString.writeIntoCursor(value.endpoint, c);
       FfiConverterBool.writeIntoCursor(value.pollOnForeground, c);
+      FfiConverterBool.writeIntoCursor(value.analyticsEnabled, c);
     }
     allocationSize(value: TypeName): number {
       return (
@@ -910,7 +914,8 @@ const FfiConverterTypeFfiConfig = (() => {
         FfiConverterUInt64.allocationSize(value.startupTimeoutSecs) +
         FfiConverterOptionalString.allocationSize(value.anonymousId) +
         FfiConverterOptionalString.allocationSize(value.endpoint) +
-        FfiConverterBool.allocationSize(value.pollOnForeground)
+        FfiConverterBool.allocationSize(value.pollOnForeground) +
+        FfiConverterBool.allocationSize(value.analyticsEnabled)
       );
     }
   }
@@ -1598,6 +1603,132 @@ const FfiConverterTypeHttpResponse = (() => {
         FfiConverterUInt16.allocationSize(value.status) +
         FfiConverterArrayBuffer.allocationSize(value.body) +
         FfiConverterSequenceTypeHttpHeader.allocationSize(value.headers)
+      );
+    }
+  }
+  return new FFIConverter();
+})();
+
+export type PaywallEventDetail = {
+  actionId?: string;
+  packageKey?: string;
+  productId?: string;
+  transactionId?: string;
+  purchaseResult?: string;
+  durationMs?: number;
+};
+
+/**
+ * Generated factory for {@link PaywallEventDetail} record objects.
+ */
+export const PaywallEventDetail = (() => {
+  const defaults = () => ({});
+  const create = (() => {
+    return uniffiCreateRecord<PaywallEventDetail, ReturnType<typeof defaults>>(
+      defaults
+    );
+  })();
+  return Object.freeze({
+    create,
+    new: create,
+    defaults: () => Object.freeze(defaults()) as Partial<PaywallEventDetail>,
+  });
+})();
+
+const FfiConverterTypePaywallEventDetail = (() => {
+  type TypeName = PaywallEventDetail;
+  class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+    readFromCursor(c: Cursor): TypeName {
+      return {
+        actionId: FfiConverterOptionalString.readFromCursor(c),
+        packageKey: FfiConverterOptionalString.readFromCursor(c),
+        productId: FfiConverterOptionalString.readFromCursor(c),
+        transactionId: FfiConverterOptionalString.readFromCursor(c),
+        purchaseResult: FfiConverterOptionalString.readFromCursor(c),
+        durationMs: FfiConverterOptionalUInt32.readFromCursor(c),
+      };
+    }
+    writeIntoCursor(value: TypeName, c: Cursor): void {
+      FfiConverterOptionalString.writeIntoCursor(value.actionId, c);
+      FfiConverterOptionalString.writeIntoCursor(value.packageKey, c);
+      FfiConverterOptionalString.writeIntoCursor(value.productId, c);
+      FfiConverterOptionalString.writeIntoCursor(value.transactionId, c);
+      FfiConverterOptionalString.writeIntoCursor(value.purchaseResult, c);
+      FfiConverterOptionalUInt32.writeIntoCursor(value.durationMs, c);
+    }
+    allocationSize(value: TypeName): number {
+      return (
+        FfiConverterOptionalString.allocationSize(value.actionId) +
+        FfiConverterOptionalString.allocationSize(value.packageKey) +
+        FfiConverterOptionalString.allocationSize(value.productId) +
+        FfiConverterOptionalString.allocationSize(value.transactionId) +
+        FfiConverterOptionalString.allocationSize(value.purchaseResult) +
+        FfiConverterOptionalUInt32.allocationSize(value.durationMs)
+      );
+    }
+  }
+  return new FFIConverter();
+})();
+
+export type PaywallPresentation = {
+  presentationId: string;
+  paywallId: string;
+  paywallVersion: number;
+  placementFlag?: string;
+  variationKey: string;
+  experimentId?: string;
+  entrySource: string;
+};
+
+/**
+ * Generated factory for {@link PaywallPresentation} record objects.
+ */
+export const PaywallPresentation = (() => {
+  const defaults = () => ({});
+  const create = (() => {
+    return uniffiCreateRecord<PaywallPresentation, ReturnType<typeof defaults>>(
+      defaults
+    );
+  })();
+  return Object.freeze({
+    create,
+    new: create,
+    defaults: () => Object.freeze(defaults()) as Partial<PaywallPresentation>,
+  });
+})();
+
+const FfiConverterTypePaywallPresentation = (() => {
+  type TypeName = PaywallPresentation;
+  class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+    readFromCursor(c: Cursor): TypeName {
+      return {
+        presentationId: FfiConverterString.readFromCursor(c),
+        paywallId: FfiConverterString.readFromCursor(c),
+        paywallVersion: FfiConverterInt32.readFromCursor(c),
+        placementFlag: FfiConverterOptionalString.readFromCursor(c),
+        variationKey: FfiConverterString.readFromCursor(c),
+        experimentId: FfiConverterOptionalString.readFromCursor(c),
+        entrySource: FfiConverterString.readFromCursor(c),
+      };
+    }
+    writeIntoCursor(value: TypeName, c: Cursor): void {
+      FfiConverterString.writeIntoCursor(value.presentationId, c);
+      FfiConverterString.writeIntoCursor(value.paywallId, c);
+      FfiConverterInt32.writeIntoCursor(value.paywallVersion, c);
+      FfiConverterOptionalString.writeIntoCursor(value.placementFlag, c);
+      FfiConverterString.writeIntoCursor(value.variationKey, c);
+      FfiConverterOptionalString.writeIntoCursor(value.experimentId, c);
+      FfiConverterString.writeIntoCursor(value.entrySource, c);
+    }
+    allocationSize(value: TypeName): number {
+      return (
+        FfiConverterString.allocationSize(value.presentationId) +
+        FfiConverterString.allocationSize(value.paywallId) +
+        FfiConverterInt32.allocationSize(value.paywallVersion) +
+        FfiConverterOptionalString.allocationSize(value.placementFlag) +
+        FfiConverterString.allocationSize(value.variationKey) +
+        FfiConverterOptionalString.allocationSize(value.experimentId) +
+        FfiConverterString.allocationSize(value.entrySource)
       );
     }
   }
@@ -6647,6 +6778,12 @@ export interface CoproductClientLike {
     event: LifecycleEvent,
     handler: LifecycleHandler
   ): HandlerHandleLike;
+  beginFlowSession(): string;
+  beginPaywallPresentation(
+    paywallId: string,
+    paywallVersion: number,
+    placementFlag: string | undefined
+  ): PaywallPresentation;
   /**
    * Current value of each key, for seeding a multi-key observation so it is
    * populated at subscription. Keys absent from the snapshot are omitted
@@ -6658,6 +6795,7 @@ export interface CoproductClientLike {
    * belongs to a development or staging environment
    */
   effectivePollIntervalSecs(configuredSecs: bigint): bigint;
+  flushEvents(asyncOpts_?: { signal: AbortSignal }): Promise<void>;
   getBool(key: string, defaultValue: boolean): boolean;
   getBoolDetails(key: string, defaultValue: boolean): FlagEvaluationDetailsBool;
   getInt(key: string, defaultValue: bigint): bigint;
@@ -6698,6 +6836,9 @@ export interface CoproductClientLike {
     linkAnonymous: boolean,
     asyncOpts_?: { signal: AbortSignal }
   ) /*throws*/ : Promise<void>;
+  noteFlowVersion(flowId: string, version: number): void;
+  notePaywallRequested(paywallId: string): void;
+  notePlacementRead(flagKey: string): void;
   observeBool(key: string): BoolObservationLike;
   observeBundle(keys: Array<string>): BundleObservationLike;
   observeInt(key: string): IntObservationLike;
@@ -6710,6 +6851,7 @@ export interface CoproductClientLike {
     names: Array<string>,
     asyncOpts_?: { signal: AbortSignal }
   ): Promise<void>;
+  setAnalyticsEnabled(enabled: boolean): void;
   /**
    * Internal surface for platform wrappers to publish SDK-owned device and
    * session attributes into the auto-populated context layer. The core
@@ -6731,6 +6873,23 @@ export interface CoproductClientLike {
   signOut(asyncOpts_?: { signal: AbortSignal }): Promise<void>;
   snapshotView(): CoproductSnapshot;
   state(): ProviderState;
+  trackFlowAnswers(
+    flowId: string,
+    screenId: string,
+    screenHtml: string,
+    answers: Map<string, Array<string>>
+  ): void;
+  trackFlowEvent(
+    eventType: string,
+    sessionId: string,
+    flowId: string | undefined,
+    screenId: string | undefined
+  ): void;
+  trackPaywallEvent(
+    presentation: PaywallPresentation,
+    eventType: string,
+    detail: PaywallEventDetail
+  ): void;
   updateAttributes(
     attributes: Map<string, ContextValue>,
     asyncOpts_?: { signal: AbortSignal }
@@ -6799,6 +6958,53 @@ export class CoproductClient
     );
   }
 
+  beginFlowSession(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        return nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_flow_session(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+    try {
+      return FfiConverterString.lift(__rb);
+    } finally {
+      nativeModule().rustbuffer_free(__rb);
+    }
+  }
+
+  beginPaywallPresentation(
+    paywallId: string,
+    paywallVersion: number,
+    placementFlag: string | undefined
+  ): PaywallPresentation {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        return nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_paywall_presentation(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterString.lower(paywallId, nativeModule().rustbuffer_alloc),
+          FfiConverterInt32.lower(
+            paywallVersion,
+            nativeModule().rustbuffer_alloc
+          ),
+          FfiConverterOptionalString.lower(
+            placementFlag,
+            nativeModule().rustbuffer_alloc
+          ),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+    try {
+      return FfiConverterTypePaywallPresentation.lift(__rb);
+    } finally {
+      nativeModule().rustbuffer_free(__rb);
+    }
+  }
+
   /**
    * Current value of each key, for seeding a multi-key observation so it is
    * populated at subscription. Keys absent from the snapshot are omitted
@@ -6845,6 +7051,36 @@ export class CoproductClient
         /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
       )
     );
+  }
+
+  async flushEvents(asyncOpts_?: { signal: AbortSignal }): Promise<void> {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+      return await uniffiRustCallAsync(
+        /*rustCaller:*/ uniffiCaller,
+        /*rustFutureFunc:*/ () => {
+          return nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_flush_events(
+            uniffiTypeCoproductClientObjectFactory.clonePointer(this)
+          );
+        },
+        /*pollFunc:*/ nativeModule()
+          .ubrn_ffi_coproduct_ffi_uniffi_rust_future_poll_void,
+        /*cancelFunc:*/ nativeModule()
+          .ubrn_ffi_coproduct_ffi_uniffi_rust_future_cancel_void,
+        /*completeFunc:*/ nativeModule()
+          .ubrn_ffi_coproduct_ffi_uniffi_rust_future_complete_void,
+        /*freeFunc:*/ nativeModule()
+          .ubrn_ffi_coproduct_ffi_uniffi_rust_future_free_void,
+        /*liftFunc:*/ (_v) => {},
+        /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+        /*asyncOpts:*/ asyncOpts_
+      );
+    } catch (__error: any) {
+      if (uniffiIsDebug && __error instanceof Error) {
+        __error.stack = __stack;
+      }
+      throw __error;
+    }
   }
 
   getBool(key: string, defaultValue: boolean): boolean {
@@ -7213,6 +7449,46 @@ export class CoproductClient
     }
   }
 
+  noteFlowVersion(flowId: string, version: number): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_flow_version(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterString.lower(flowId, nativeModule().rustbuffer_alloc),
+          FfiConverterInt32.lower(version, nativeModule().rustbuffer_alloc),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+  }
+
+  notePaywallRequested(paywallId: string): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_paywall_requested(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterString.lower(paywallId, nativeModule().rustbuffer_alloc),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+  }
+
+  notePlacementRead(flagKey: string): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_placement_read(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterString.lower(flagKey, nativeModule().rustbuffer_alloc),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+  }
+
   observeBool(key: string): BoolObservationLike {
     return FfiConverterTypeBoolObservation.lift(
       uniffiCaller.rustCall(
@@ -7402,6 +7678,19 @@ export class CoproductClient
       }
       throw __error;
     }
+  }
+
+  setAnalyticsEnabled(enabled: boolean): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_analytics_enabled(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterBool.lower(enabled, nativeModule().rustbuffer_alloc),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
   }
 
   /**
@@ -7601,6 +7890,82 @@ export class CoproductClient
     } finally {
       nativeModule().rustbuffer_free(__rb);
     }
+  }
+
+  trackFlowAnswers(
+    flowId: string,
+    screenId: string,
+    screenHtml: string,
+    answers: Map<string, Array<string>>
+  ): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_answers(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterString.lower(flowId, nativeModule().rustbuffer_alloc),
+          FfiConverterString.lower(screenId, nativeModule().rustbuffer_alloc),
+          FfiConverterString.lower(screenHtml, nativeModule().rustbuffer_alloc),
+          FfiConverterMapStringSequenceString.lower(
+            answers,
+            nativeModule().rustbuffer_alloc
+          ),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+  }
+
+  trackFlowEvent(
+    eventType: string,
+    sessionId: string,
+    flowId: string | undefined,
+    screenId: string | undefined
+  ): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_event(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterString.lower(eventType, nativeModule().rustbuffer_alloc),
+          FfiConverterString.lower(sessionId, nativeModule().rustbuffer_alloc),
+          FfiConverterOptionalString.lower(
+            flowId,
+            nativeModule().rustbuffer_alloc
+          ),
+          FfiConverterOptionalString.lower(
+            screenId,
+            nativeModule().rustbuffer_alloc
+          ),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
+  }
+
+  trackPaywallEvent(
+    presentation: PaywallPresentation,
+    eventType: string,
+    detail: PaywallEventDetail
+  ): void {
+    uniffiCaller.rustCall(
+      /*caller:*/ (callStatus) => {
+        nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_paywall_event(
+          uniffiTypeCoproductClientObjectFactory.clonePointer(this),
+          FfiConverterTypePaywallPresentation.lower(
+            presentation,
+            nativeModule().rustbuffer_alloc
+          ),
+          FfiConverterString.lower(eventType, nativeModule().rustbuffer_alloc),
+          FfiConverterTypePaywallEventDetail.lower(
+            detail,
+            nativeModule().rustbuffer_alloc
+          ),
+          callStatus
+        );
+      },
+      /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString)
+    );
   }
 
   async updateAttributes(
@@ -8483,6 +8848,9 @@ const FfiConverterOptionalBytes = new FfiConverterOptional(
   FfiConverterArrayBuffer
 );
 
+// FfiConverter for number | undefined
+const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
+
 // FfiConverter for boolean | undefined
 const FfiConverterOptionalBoolean = new FfiConverterOptional(FfiConverterBool);
 
@@ -8510,6 +8878,12 @@ const FfiConverterMapStringTypeFlagValue = new FfiConverterMap(
 const FfiConverterMapStringTypeContextValue = new FfiConverterMap(
   FfiConverterString,
   FfiConverterTypeContextValue
+);
+
+// FfiConverter for Map<string, Array<string>>
+const FfiConverterMapStringSequenceString = new FfiConverterMap(
+  FfiConverterString,
+  FfiConverterSequenceString
 );
 
 // FfiConverter for AttributeValueFfi | undefined
@@ -8666,6 +9040,22 @@ function uniffiEnsureInitialized() {
     );
   }
   if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session() !==
+    17426
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation() !==
+    44295
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation'
+    );
+  }
+  if (
     nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_current_flag_values() !==
     36853
   ) {
@@ -8679,6 +9069,14 @@ function uniffiEnsureInitialized() {
   ) {
     throw new UniffiInternalError.ApiChecksumMismatch(
       'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_effective_poll_interval_secs'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events() !==
+    61462
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events'
     );
   }
   if (
@@ -8802,6 +9200,30 @@ function uniffiEnsureInitialized() {
     );
   }
   if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version() !==
+    17307
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested() !==
+    63217
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read() !==
+    38552
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read'
+    );
+  }
+  if (
     nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bool() !==
     9702
   ) {
@@ -8874,6 +9296,14 @@ function uniffiEnsureInitialized() {
     );
   }
   if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled() !==
+    30203
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled'
+    );
+  }
+  if (
     nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_auto_populated_attributes() !==
     3097
   ) {
@@ -8927,6 +9357,30 @@ function uniffiEnsureInitialized() {
   ) {
     throw new UniffiInternalError.ApiChecksumMismatch(
       'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_state'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers() !==
+    4694
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event() !==
+    7162
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event'
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event() !==
+    64846
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      'uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event'
     );
   }
   if (
@@ -9280,6 +9734,8 @@ export default Object.freeze({
     FfiConverterTypeNumberDelivery,
     FfiConverterTypeNumberObservation,
     FfiConverterTypeObserverError,
+    FfiConverterTypePaywallEventDetail,
+    FfiConverterTypePaywallPresentation,
     FfiConverterTypePollOutcome,
     FfiConverterTypeProviderState,
     FfiConverterTypeSecureStoreError,

@@ -370,6 +370,17 @@ interface NativeModuleInterface {
     handler: bigint,
     uniffi_out_err: UniffiRustCallStatus
   ): bigint;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_flow_session(
+    uniffiSelf: bigint,
+    uniffi_out_err: UniffiRustCallStatus
+  ): Uint8Array;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_paywall_presentation(
+    uniffiSelf: bigint,
+    paywallId: Uint8Array,
+    paywallVersion: number,
+    placementFlag: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus
+  ): Uint8Array;
   ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_current_flag_values(
     uniffiSelf: bigint,
     keys: Uint8Array,
@@ -379,6 +390,9 @@ interface NativeModuleInterface {
     uniffiSelf: bigint,
     configuredSecs: bigint,
     uniffi_out_err: UniffiRustCallStatus
+  ): bigint;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_flush_events(
+    uniffiSelf: bigint
   ): bigint;
   ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_bool(
     uniffiSelf: bigint,
@@ -470,6 +484,22 @@ interface NativeModuleInterface {
     attributes: Uint8Array,
     linkAnonymous: number
   ): bigint;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_flow_version(
+    uniffiSelf: bigint,
+    flowId: Uint8Array,
+    version: number,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_paywall_requested(
+    uniffiSelf: bigint,
+    paywallId: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_placement_read(
+    uniffiSelf: bigint,
+    flagKey: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
   ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_bool(
     uniffiSelf: bigint,
     key: Uint8Array,
@@ -511,6 +541,11 @@ interface NativeModuleInterface {
     uniffiSelf: bigint,
     names: Uint8Array
   ): bigint;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_analytics_enabled(
+    uniffiSelf: bigint,
+    enabled: number,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
   ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_auto_populated_attributes(
     uniffiSelf: bigint,
     attributes: Uint8Array
@@ -539,6 +574,29 @@ interface NativeModuleInterface {
     uniffiSelf: bigint,
     uniffi_out_err: UniffiRustCallStatus
   ): Uint8Array;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_answers(
+    uniffiSelf: bigint,
+    flowId: Uint8Array,
+    screenId: Uint8Array,
+    screenHtml: Uint8Array,
+    answers: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_event(
+    uniffiSelf: bigint,
+    eventType: Uint8Array,
+    sessionId: Uint8Array,
+    flowId: Uint8Array,
+    screenId: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
+  ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_paywall_event(
+    uniffiSelf: bigint,
+    presentation: Uint8Array,
+    eventType: Uint8Array,
+    detail: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus
+  ): void;
   ubrn_uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_update_attributes(
     uniffiSelf: bigint,
     attributes: Uint8Array
@@ -706,8 +764,11 @@ interface NativeModuleInterface {
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_bundleobservation_seed(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_evaluation_hook(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_handler(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_current_flag_values(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_effective_poll_interval_secs(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool_details(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_int(): number;
@@ -723,6 +784,9 @@ interface NativeModuleInterface {
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_string_list(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_string_list_details(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_identify(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bool(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bundle(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_int(): number;
@@ -732,6 +796,7 @@ interface NativeModuleInterface {
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_poll_now(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_previous_anonymous_id(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_remove_attributes(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_auto_populated_attributes(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_context(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_evaluation_listener(): number;
@@ -739,6 +804,9 @@ interface NativeModuleInterface {
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_sign_out(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_snapshot_view(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_state(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event(): number;
+  ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_update_attributes(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_constructor_evaluationcontexthandle_new(): number;
   ubrn_uniffi_coproduct_ffi_uniffi_checksum_method_evaluationcontexthandle_get_attribute(): number;
