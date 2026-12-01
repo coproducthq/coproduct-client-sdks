@@ -508,6 +508,16 @@ final class PaywallRuntimeTests: XCTestCase {
         )
     }
 
+    func testPurchaseCancelledTaskReportsNoResult() async {
+        let analytics = RecordingPaywallAnalytics()
+        let bridge = FakeBridge()
+        bridge.purchaseError = CancellationError()
+        let runtime = makeAnalyticsRuntime(analytics: analytics, bridge: bridge)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertNil(analytics.events.first { $0.eventType == "purchase_result" })
+    }
+
     func testDismissReportsPaywallClosedOnceWithDuration() async {
         let analytics = RecordingPaywallAnalytics()
         let clock = Clock()

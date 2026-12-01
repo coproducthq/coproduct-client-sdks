@@ -144,7 +144,12 @@ final class PaywallRuntime: @unchecked Sendable {
             onPurchaseError(PaywallPurchaseError(reason: .unresolvedProduct))
             return
         }
-        guard let result = try? await bridge.purchaseForUser(productId, kind: packageRef.kind, appUserId: appUserId) else {
+        let result: PurchaseResult
+        do {
+            result = try await bridge.purchaseForUser(productId, kind: packageRef.kind, appUserId: appUserId)
+        } catch {
+            // A cancelled task is not a failed purchase, so it reports no result
+            if error is CancellationError || Task.isCancelled { return }
             report("purchase_result", PaywallEventDetail(packageKey: packageKey, productId: productId, purchaseResult: "fail"))
             onPurchaseError(PaywallPurchaseError(reason: .networkError))
             return
