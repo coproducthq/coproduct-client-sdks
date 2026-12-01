@@ -132,6 +132,18 @@ class CoproductClient internal constructor(
         }
     }
 
+    /**
+     * Turns analytics collection on or off at runtime. Turning it off discards
+     * buffered events. The SDK does not store the choice.
+     */
+    fun setAnalyticsEnabled(enabled: Boolean) {
+        try {
+            inner.setAnalyticsEnabled(enabled)
+        } catch (error: Throwable) {
+            Log.e(LOG_TAG, "setAnalyticsEnabled failed", error)
+        }
+    }
+
     fun signOut() {
         identitySerializer.enqueue {
             try {

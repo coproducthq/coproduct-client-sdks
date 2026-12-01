@@ -1,6 +1,7 @@
 package app.coproduct
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +17,12 @@ class CoproductConfigTest {
         assertNull(config.secureStore)
         assertNull(config.endpoint)
         assertTrue(config.pollOnForeground)
+        assertTrue(config.analyticsEnabled)
         assertEquals("https://api.coproduct.app", config.apiBaseUrl)
+    }
+
+    @Test
+    fun analyticsEnabledCanBeTurnedOff() {
+        assertFalse(CoproductConfig(analyticsEnabled = false).analyticsEnabled)
     }
 }

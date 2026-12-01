@@ -37,6 +37,7 @@ data class CoproductConfig(
     val secureStore: HostSecureStore? = null,
     val endpoint: String? = null,
     val pollOnForeground: Boolean = true,
+    val analyticsEnabled: Boolean = true,
     val apiBaseUrl: String = "https://api.coproduct.app",
 )
 
@@ -283,6 +284,7 @@ object Coproduct {
             anonymousId = config.anonymousId,
             endpoint = config.endpoint,
             pollOnForeground = config.pollOnForeground,
+            analyticsEnabled = config.analyticsEnabled,
         )
 
         val native: NativeCoproductClient = nativeInitialize(
