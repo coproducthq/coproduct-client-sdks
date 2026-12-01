@@ -79,3 +79,27 @@ public extension PaywallClient {
         )
     }
 }
+
+/// A paywall client that can send the paywall view a purchase came from along
+/// with the store's proof. The built-in ``HttpPaywallClient`` adopts it. A
+/// client that does not is driven through `recordPurchaseWithProof`, and the
+/// purchase carries no attribution.
+///
+/// A separate protocol, not a new requirement on ``PaywallClient``, because a
+/// new requirement would break every existing implementer.
+public protocol AttributedPaywallClient: PaywallClient {
+    /// `POST /v1/purchases` with the store's proof and, when `attribution` is
+    /// set, the paywall view the purchase came from. Throws
+    /// `PaywallServerError` on a non-2xx response.
+    func recordPurchaseWithAttribution(
+        appUserId: String,
+        platform: String,
+        storeProductId: String,
+        storeTransactionId: String,
+        purchaseDate: Date,
+        expiresDate: Date?,
+        signedTransaction: String?,
+        purchaseToken: String?,
+        attribution: PurchaseAttribution?
+    ) async throws -> [Entitlement]
+}

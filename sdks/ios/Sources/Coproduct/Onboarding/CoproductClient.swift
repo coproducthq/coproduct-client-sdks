@@ -29,4 +29,13 @@ public protocol CoproductClient: Sendable {
     /// control calls this before re-fetching, so a content edit is
     /// guaranteed visible on refresh rather than only eventually.
     func refresh() async
+
+    /// Where the flow session's analytics events go. `nil` records nothing.
+    /// Defaults to `nil`, so existing conformers keep compiling.
+    /// ``DefaultCoproductClient`` supplies the shared core's.
+    var flowAnalytics: FlowAnalytics? { get }
+}
+
+public extension CoproductClient {
+    var flowAnalytics: FlowAnalytics? { nil }
 }

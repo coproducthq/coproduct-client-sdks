@@ -68,6 +68,29 @@ private final class FakePaywallClient: PaywallClient, @unchecked Sendable {
     func identify(appUserId _: String, targetingKey _: String) async throws {}
 }
 
+private final class AttributedFakePaywallClient: AttributedPaywallClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var attributions: [PurchaseAttribution?] = []
+    private var plainCalls = 0
+    var attributionCalls: [PurchaseAttribution?] { lock.withLock { attributions } }
+    var plainProofCalls: Int { lock.withLock { plainCalls } }
+
+    func fetchPaywall(_: String) async -> PaywallSnapshot? { nil }
+    func recordPurchase(appUserId _: String, platform _: String, storeProductId _: String, storeTransactionId _: String, purchaseDate _: Date, expiresDate _: Date?) async throws -> [Entitlement] { [] }
+    func recordPurchaseWithProof(appUserId _: String, platform _: String, storeProductId _: String, storeTransactionId _: String, purchaseDate _: Date, expiresDate _: Date?, signedTransaction _: String?, purchaseToken _: String?) async throws -> [Entitlement] {
+        lock.withLock { plainCalls += 1 }
+        return []
+    }
+
+    func recordPurchaseWithAttribution(appUserId _: String, platform _: String, storeProductId _: String, storeTransactionId _: String, purchaseDate _: Date, expiresDate _: Date?, signedTransaction _: String?, purchaseToken _: String?, attribution: PurchaseAttribution?) async throws -> [Entitlement] {
+        lock.withLock { attributions.append(attribution) }
+        return []
+    }
+
+    func getEntitlements(_: String) async throws -> [Entitlement] { [] }
+    func identify(appUserId _: String, targetingKey _: String) async throws {}
+}
+
 final class PaywallRuntimeTests: XCTestCase {
     private func makeSnapshot(packages: [String: PaywallPackageRef] = ["monthly": PaywallPackageRef(iosProductId: "p1", androidProductId: nil, webProductId: nil, kind: .subscription)]) -> PaywallSnapshot {
         PaywallSnapshot(
@@ -384,6 +407,192 @@ final class PaywallRuntimeTests: XCTestCase {
         )
         _ = await runtime.handleNavigationRequest("coproduct-action:restore")
         XCTAssertEqual(reportedError?.reason, .networkError)
+    }
+
+    // MARK: analytics
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 1_000
+        func advance(_ ms: Int) { lock.withLock { value += ms } }
+        func now() -> Int { lock.withLock { value } }
+    }
+
+    private func makeAnalyticsRuntime(
+        analytics: PaywallAnalytics?, client: PaywallClient = FakePaywallClient(), bridge: NativePaywallBridge = FakeBridge(),
+        placementFlag: String? = "main_paywall", clock: Clock = Clock(), onDismiss: @escaping @Sendable () -> Void = {}
+    ) -> PaywallRuntime {
+        PaywallRuntime(
+            bridge: bridge, client: client, appUserId: "u1",
+            setPackages: { _ in }, onPurchaseResult: { _, _ in }, onPurchaseError: { _ in }, onDismiss: onDismiss,
+            analytics: analytics, placementFlag: placementFlag, uptimeMs: { clock.now() }
+        )
+    }
+
+    func testSnapshotLoadRecordsImpressionOnceWithPlacementFlag() async {
+        let analytics = RecordingPaywallAnalytics()
+        let runtime = makeAnalyticsRuntime(analytics: analytics)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        XCTAssertEqual(analytics.begins.count, 1)
+        XCTAssertEqual(analytics.begins[0].paywallId, "pw_1")
+        XCTAssertEqual(analytics.begins[0].version, 1)
+        XCTAssertEqual(analytics.begins[0].placementFlag, "main_paywall")
+    }
+
+    func testActionTapsReportedWithActionIdAndFlushed() async {
+        let analytics = RecordingPaywallAnalytics()
+        let bridge = FakeBridge()
+        bridge.purchaseResult = PurchaseResult(outcome: .cancelled)
+        let runtime = makeAnalyticsRuntime(analytics: analytics, bridge: bridge)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        _ = await runtime.handleNavigationRequest("coproduct-action:restore")
+        _ = await runtime.handleNavigationRequest("coproduct-action:dismiss")
+        let taps = analytics.events.filter { $0.eventType == "paywall_action_tapped" }.map(\.detail)
+        XCTAssertEqual(taps.map(\.actionId), ["purchase", "restore", "dismiss"])
+        XCTAssertEqual(taps[0].packageKey, "monthly")
+        XCTAssertEqual(analytics.flushCount, analytics.events.count)
+    }
+
+    func testPurchaseSuccessReportsResultWithTransaction() async {
+        let analytics = RecordingPaywallAnalytics()
+        let runtime = makeAnalyticsRuntime(analytics: analytics)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        let result = analytics.events.first { $0.eventType == "purchase_result" }?.detail
+        XCTAssertEqual(result, PaywallEventDetail(packageKey: "monthly", productId: "p1", transactionId: "t1", purchaseResult: "success"))
+    }
+
+    func testPurchaseCancelReportsCancel() async {
+        let analytics = RecordingPaywallAnalytics()
+        let bridge = FakeBridge()
+        bridge.purchaseResult = PurchaseResult(outcome: .cancelled)
+        let runtime = makeAnalyticsRuntime(analytics: analytics, bridge: bridge)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertEqual(analytics.events.first { $0.eventType == "purchase_result" }?.detail.purchaseResult, "cancel")
+    }
+
+    func testPurchasePendingReportsNoResult() async {
+        let analytics = RecordingPaywallAnalytics()
+        let bridge = FakeBridge()
+        bridge.purchaseResult = PurchaseResult(outcome: .pending)
+        let runtime = makeAnalyticsRuntime(analytics: analytics, bridge: bridge)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertNil(analytics.events.first { $0.eventType == "purchase_result" })
+    }
+
+    func testPurchaseWithUnresolvedProductReportsFail() async {
+        let analytics = RecordingPaywallAnalytics()
+        let runtime = makeAnalyticsRuntime(analytics: analytics)
+        await runtime.onSnapshotLoaded(makeSnapshot(packages: [:]))
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertEqual(
+            analytics.events.first { $0.eventType == "purchase_result" }?.detail,
+            PaywallEventDetail(packageKey: "monthly", purchaseResult: "fail")
+        )
+    }
+
+    func testPurchaseThrowingBridgeReportsFailWithProduct() async {
+        let analytics = RecordingPaywallAnalytics()
+        let bridge = FakeBridge()
+        bridge.purchaseError = StoreKitPaywallBridgeError.unknownProduct("p1")
+        let runtime = makeAnalyticsRuntime(analytics: analytics, bridge: bridge)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertEqual(
+            analytics.events.first { $0.eventType == "purchase_result" }?.detail,
+            PaywallEventDetail(packageKey: "monthly", productId: "p1", purchaseResult: "fail")
+        )
+    }
+
+    func testDismissReportsPaywallClosedOnceWithDuration() async {
+        let analytics = RecordingPaywallAnalytics()
+        let clock = Clock()
+        let runtime = makeAnalyticsRuntime(analytics: analytics, clock: clock)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        clock.advance(2_500)
+        _ = await runtime.handleNavigationRequest("coproduct-action:dismiss")
+        runtime.close()
+        let closed = analytics.events.filter { $0.eventType == "paywall_closed" }
+        XCTAssertEqual(closed.count, 1)
+        XCTAssertEqual(closed[0].detail.durationMs, 2_500)
+    }
+
+    func testCloseBeforeImpressionReportsNothing() {
+        let analytics = RecordingPaywallAnalytics()
+        let runtime = makeAnalyticsRuntime(analytics: analytics)
+        runtime.close()
+        XCTAssertTrue(analytics.events.isEmpty)
+    }
+
+    func testEventsCarryThePresentation() async {
+        let analytics = RecordingPaywallAnalytics()
+        let runtime = makeAnalyticsRuntime(analytics: analytics)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:dismiss")
+        XCTAssertTrue(analytics.events.allSatisfy { $0.presentation.presentationId == "pres-1" })
+    }
+
+    func testPurchaseSendsAttributionToAttributedClient() async {
+        let analytics = RecordingPaywallAnalytics()
+        let client = AttributedFakePaywallClient()
+        let runtime = makeAnalyticsRuntime(analytics: analytics, client: client)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertEqual(client.attributionCalls, [
+            PurchaseAttribution(paywallId: "pw_1", paywallVersion: 1, presentationId: "pres-1", variationKey: "var-a", experimentId: "exp-1"),
+        ])
+        XCTAssertEqual(client.plainProofCalls, 0)
+    }
+
+    func testPurchaseWithoutAnalyticsUsesPlainProofPath() async {
+        let client = AttributedFakePaywallClient()
+        let runtime = makeAnalyticsRuntime(analytics: nil, client: client)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertTrue(client.attributionCalls.isEmpty)
+        XCTAssertEqual(client.plainProofCalls, 1)
+    }
+
+    func testPurchaseToLegacyClientStillRecords() async {
+        let analytics = RecordingPaywallAnalytics()
+        let client = FakePaywallClient()
+        let runtime = makeAnalyticsRuntime(analytics: analytics, client: client)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        XCTAssertEqual(client.recordedTransactionIds, ["t1"])
+    }
+
+    func testRestoreIsNotAttributed() async {
+        let analytics = RecordingPaywallAnalytics()
+        let client = AttributedFakePaywallClient()
+        let bridge = FakeBridge()
+        bridge.restoreResult = [RestoredTransaction(transactionId: "t9", productId: "p1", purchaseDate: Date(timeIntervalSince1970: 0), expirationDate: nil, signedTransaction: nil, purchaseToken: nil)]
+        let runtime = makeAnalyticsRuntime(analytics: analytics, client: client, bridge: bridge)
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:restore")
+        XCTAssertTrue(client.attributionCalls.isEmpty)
+        XCTAssertEqual(client.plainProofCalls, 1)
+    }
+
+    func testFailingAnalyticsNeverBreaksPurchaseOrDismiss() async {
+        let analytics = RecordingPaywallAnalytics()
+        analytics.failEveryCall = true
+        var dismissed = false
+        var result: PurchaseResult?
+        let runtime = PaywallRuntime(
+            bridge: FakeBridge(), client: FakePaywallClient(), appUserId: "u1",
+            setPackages: { _ in }, onPurchaseResult: { r, _ in result = r }, onPurchaseError: { _ in }, onDismiss: { dismissed = true },
+            analytics: analytics
+        )
+        await runtime.onSnapshotLoaded(makeSnapshot())
+        _ = await runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly")
+        _ = await runtime.handleNavigationRequest("coproduct-action:dismiss")
+        XCTAssertEqual(result?.outcome, .success)
+        XCTAssertTrue(dismissed)
     }
 }
 

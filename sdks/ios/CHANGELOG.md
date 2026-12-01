@@ -28,6 +28,15 @@ history as collected for app functionality and linked to the user, with no
 tracking, along with its `UserDefaults` access reason. The native framework
 declares its file timestamp access reason.
 
+Added onboarding and paywall event capture. `CoproductOnboardingFlow` records
+`flow_started`, `screen_viewed`, `action_tapped`, `flow_completed`,
+`flow_dismissed` and the choices a user selects. `CoproductPaywall` records
+`paywall_impression`, `paywall_action_tapped`, `purchase_result` and
+`paywall_closed`, and sends the paywall view with each purchase. Pass
+`placementFlag:` to `CoproductPaywall` to tag the view with the placement it
+came from. Set `analyticsEnabled` on `CoproductConfig`, or call
+`Coproduct.setAnalyticsEnabled(_:)`, to turn collection off.
+
 Added `Coproduct.captureAttribution(url:)`, which saves UTM parameters from a
 link and sets first-touch and last-touch attributes for targeting rules.
 

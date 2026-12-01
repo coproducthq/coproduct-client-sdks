@@ -73,7 +73,8 @@ public struct CoproductOnboardingFlow<Splash: View>: View {
         let runtime = FlowRuntime(
             client: client, progressStore: progressStore, flowId: flowId, flowVersion: progress?.version ?? 1,
             onEvent: onEvent, onRequestPermission: onRequestPermission, onOpenUrl: onOpenUrl,
-            onShowPaywall: onShowPaywall, onNativeOperation: onNativeOperation
+            onShowPaywall: onShowPaywall, onNativeOperation: onNativeOperation,
+            analytics: client.flowAnalytics
         )
         let html = runtime.buildShellHtml(
             graph: graph, flowId: flowId, initialScreenId: progress?.screenId,
