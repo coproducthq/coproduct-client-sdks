@@ -3,7 +3,11 @@ import {
   parsePaywallSnapshot,
   type PaywallSnapshot,
 } from './models/paywallSnapshot';
-import { PaywallServerError, type PaywallClient } from './paywallClient';
+import type { PurchaseAttribution } from './paywallAnalytics';
+import {
+  PaywallServerError,
+  type AttributedPaywallClient,
+} from './paywallClient';
 
 type FetchResponse = {
   ok: boolean;
@@ -23,7 +27,7 @@ export const ANONYMOUS_ID_HEADER = 'X-Coproduct-Anonymous-Id';
 const ANONYMOUS_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export class HttpPaywallClient implements PaywallClient {
+export class HttpPaywallClient implements AttributedPaywallClient {
   private readonly sdkKey: string;
   private readonly envSlug?: string;
   private readonly edgeBaseUrl: string;
@@ -116,6 +120,25 @@ export class HttpPaywallClient implements PaywallClient {
     signedTransaction?: string;
     purchaseToken?: string;
   }): Promise<Entitlement[]> {
+    return this.recordPurchaseWithAttribution(args);
+  }
+
+  /**
+   * POST /v1/purchases, adding the paywall view the purchase came from when
+   * attribution is given. The attribution fields are omitted when null.
+   */
+  async recordPurchaseWithAttribution(args: {
+    appUserId: string;
+    platform: string;
+    storeProductId: string;
+    storeTransactionId: string;
+    purchaseDate: Date;
+    expiresDate?: Date;
+    signedTransaction?: string;
+    purchaseToken?: string;
+    attribution?: PurchaseAttribution;
+  }): Promise<Entitlement[]> {
+    const attribution = args.attribution;
     const url = `${this.apiBaseUrl}/v1/purchases`;
     const response = await fetch(url, {
       method: 'POST',
@@ -124,6 +147,17 @@ export class HttpPaywallClient implements PaywallClient {
         anonymous_id: args.appUserId,
         platform: args.platform,
         store_product_id: args.storeProductId,
+        ...(attribution != null
+          ? {
+              paywall_id: attribution.paywallId,
+              paywall_version: attribution.paywallVersion,
+              presentation_id: attribution.presentationId,
+              variation_key: attribution.variationKey,
+              ...(attribution.experimentId != null
+                ? { experiment_id: attribution.experimentId }
+                : {}),
+            }
+          : {}),
         transaction: {
           store_transaction_id: args.storeTransactionId,
           purchase_date: args.purchaseDate.toISOString(),

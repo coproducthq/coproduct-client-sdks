@@ -30,3 +30,11 @@ export type {
   FlagReader,
   PaywallPrefetchPlacementsArgs,
 } from './CoproductPaywall';
+export type {
+  FlowAnalytics,
+  PaywallAnalytics,
+  PaywallEventDetail,
+  PaywallPresentation,
+  PurchaseAttribution,
+} from './paywallAnalytics';
+export type { AttributedPaywallClient } from './paywallClient';

@@ -26,6 +26,7 @@ import {
   AnonymousIdCapturingSecureStore,
   setSharedAnonymousIdSource,
 } from './anonymousId';
+import { setSharedNativeClient } from './sharedNativeClient';
 
 export { CoproductClient } from './client';
 export {
@@ -236,6 +237,7 @@ export class Coproduct {
     inFlight = null;
     inFlightKey = null;
     setSharedAnonymousIdSource(undefined);
+    setSharedNativeClient(undefined);
     if (!current) return;
 
     current.timer.stop();
@@ -403,6 +405,7 @@ async function runInitialize(
 
   stored = { sdkKey, client, timer, networkMonitor, locationMonitor };
   setSharedAnonymousIdSource(anonymousId);
+  setSharedNativeClient(nativeClient);
   timer.start();
   networkMonitor.start();
 

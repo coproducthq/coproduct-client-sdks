@@ -7,7 +7,18 @@ import type {
   PurchaseResult,
 } from './nativePaywallBridge';
 import { parsePaywallAction } from './paywallAction';
-import { PaywallServerError, type PaywallClient } from './paywallClient';
+import {
+  GuardedPaywallAnalytics,
+  type PaywallAnalytics,
+  type PaywallEventDetail,
+  type PaywallPresentation,
+  type PurchaseAttribution,
+} from './paywallAnalytics';
+import {
+  isAttributedPaywallClient,
+  PaywallServerError,
+  type PaywallClient,
+} from './paywallClient';
 
 export type PaywallNavigationDecision = 'prevent' | 'navigate';
 
@@ -46,7 +57,13 @@ export class PaywallRuntime {
   private readonly onPurchaseResult?: PurchaseResultCallback;
   private readonly onPurchaseError?: PurchaseErrorCallback;
   private readonly onDismiss?: () => void;
+  private readonly analytics?: GuardedPaywallAnalytics;
+  private readonly placementFlag?: string;
   private snapshot: PaywallSnapshot | undefined;
+  private presentation: PaywallPresentation | undefined;
+  private shownAt = 0;
+  private began = false;
+  private closed = false;
 
   constructor(args: {
     bridge: NativePaywallBridge;
@@ -57,6 +74,13 @@ export class PaywallRuntime {
     onPurchaseError?: PurchaseErrorCallback;
     onDismiss?: () => void;
     platform?: string;
+    /** Where the session's paywall events go. Undefined records nothing. */
+    analytics?: PaywallAnalytics;
+    /**
+     * The placement flag the paywall was resolved from, recorded on the
+     * impression so the core can tag the view with the variation it served.
+     */
+    placementFlag?: string;
   }) {
     this.bridge = args.bridge;
     this.client = args.client;
@@ -66,6 +90,11 @@ export class PaywallRuntime {
     this.onPurchaseError = args.onPurchaseError;
     this.onDismiss = args.onDismiss;
     this.platform = args.platform ?? 'IOS';
+    this.analytics =
+      args.analytics != null
+        ? new GuardedPaywallAnalytics(args.analytics)
+        : undefined;
+    this.placementFlag = args.placementFlag;
   }
 
   // Resolves the store product id for this runtime's platform. 'ANDROID'
@@ -93,8 +122,21 @@ export class PaywallRuntime {
   // slowest single lookup finishes rather than waiting on their sum. A cta
   // with no resolvable product id, or whose resolvePackage call fails, is
   // silently skipped -- the server never renders a price for it either.
+  //
+  // The first call also records the paywall impression and starts timing the
+  // view. A later call, such as a page that finishes loading again, is the
+  // same view and records no second impression
   async onSnapshotLoaded(snapshot: PaywallSnapshot): Promise<void> {
     this.snapshot = snapshot;
+    if (!this.began) {
+      this.began = true;
+      this.shownAt = Date.now();
+      this.presentation = this.analytics?.beginPresentation({
+        paywallId: snapshot.paywallId,
+        paywallVersion: snapshot.version,
+        placementFlag: this.placementFlag,
+      });
+    }
     const resolved = await Promise.all(
       snapshot.content.ctas.map(async (cta) => {
         const packageRef = snapshot.packages[cta.packageKey];
@@ -127,12 +169,19 @@ export class PaywallRuntime {
 
     switch (action.type) {
       case 'purchase':
+        this.report('paywall_action_tapped', {
+          actionId: 'purchase',
+          packageKey: action.packageKey,
+        });
         await this.handlePurchase(action.packageKey);
         break;
       case 'restore':
+        this.report('paywall_action_tapped', { actionId: 'restore' });
         await this.handleRestore();
         break;
       case 'dismiss':
+        this.report('paywall_action_tapped', { actionId: 'dismiss' });
+        this.close();
         this.onDismiss?.();
         break;
     }
@@ -143,15 +192,41 @@ export class PaywallRuntime {
     const packageRef = this.snapshot?.packages[packageKey];
     const productId = this.productIdFor(packageRef);
     if (productId == null) {
+      this.report('purchase_result', { purchaseResult: 'fail', packageKey });
       this.onPurchaseError?.({ reason: 'unresolvedProduct' });
       return;
     }
 
     const kind = packageRef?.kind ?? 'subscription';
-    const result =
-      this.bridge.purchaseForUser != null
-        ? await this.bridge.purchaseForUser(productId, kind, this.appUserId)
-        : await this.bridge.purchase(productId, kind);
+    let result: PurchaseResult;
+    try {
+      result =
+        this.bridge.purchaseForUser != null
+          ? await this.bridge.purchaseForUser(productId, kind, this.appUserId)
+          : await this.bridge.purchase(productId, kind);
+    } catch (error) {
+      this.report('purchase_result', {
+        purchaseResult: 'fail',
+        packageKey,
+        productId,
+      });
+      throw error;
+    }
+    // A pending purchase has no result yet, so it reports none
+    const storeResult =
+      result.outcome === 'success'
+        ? 'success'
+        : result.outcome === 'cancelled'
+          ? 'cancel'
+          : undefined;
+    if (storeResult != null) {
+      this.report('purchase_result', {
+        purchaseResult: storeResult,
+        packageKey,
+        productId,
+        transactionId: result.transactionId,
+      });
+    }
     if (result.outcome !== 'success') {
       this.onPurchaseResult?.(result, []);
       return;
@@ -166,6 +241,7 @@ export class PaywallRuntime {
         expiresDate: result.expirationDate,
         signedTransaction: result.signedTransaction,
         purchaseToken: result.purchaseToken,
+        attribution: this.attribution(),
       });
     } catch (error) {
       if (error instanceof PaywallServerError) {
@@ -187,8 +263,9 @@ export class PaywallRuntime {
     this.onPurchaseResult?.(result, entitlements);
   }
 
-  // Sends the store's proof when the client can carry it. A client written
-  // before proofs existed records the purchase by id alone
+  // Sends the paywall view and the store's proof when the client can carry
+  // them. A client written before attribution existed sends the proof alone,
+  // and one written before proofs existed records the purchase by id alone
   private record(args: {
     storeProductId: string;
     storeTransactionId: string;
@@ -196,13 +273,22 @@ export class PaywallRuntime {
     expiresDate?: Date;
     signedTransaction?: string;
     purchaseToken?: string;
+    attribution?: PurchaseAttribution;
   }): Promise<Entitlement[]> {
-    const { signedTransaction, purchaseToken, ...purchase } = args;
+    const { signedTransaction, purchaseToken, attribution, ...purchase } = args;
     const base = {
       appUserId: this.appUserId,
       platform: this.platform,
       ...purchase,
     };
+    if (attribution != null && isAttributedPaywallClient(this.client)) {
+      return this.client.recordPurchaseWithAttribution({
+        ...base,
+        signedTransaction,
+        purchaseToken,
+        attribution,
+      });
+    }
     if (this.client.recordPurchaseWithProof != null) {
       return this.client.recordPurchaseWithProof({
         ...base,
@@ -213,6 +299,41 @@ export class PaywallRuntime {
     return this.client.recordPurchase(base);
   }
 
+  private attribution(): PurchaseAttribution | undefined {
+    const presentation = this.presentation;
+    if (presentation == null) return undefined;
+    return {
+      paywallId: presentation.paywallId,
+      paywallVersion: presentation.paywallVersion,
+      presentationId: presentation.presentationId,
+      variationKey: presentation.variationKey,
+      experimentId: presentation.experimentId,
+    };
+  }
+
+  /**
+   * Reports paywall_closed once, with the time the paywall was on screen. Safe
+   * to call more than once, and does nothing before the impression.
+   */
+  close(): void {
+    if (this.closed || this.presentation == null) return;
+    this.closed = true;
+    this.report('paywall_closed', {
+      durationMs: Math.max(0, Date.now() - this.shownAt),
+    });
+  }
+
+  // Tracks the event on the presentation and starts a background flush
+  private report(eventType: string, detail: PaywallEventDetail): void {
+    const analytics = this.analytics;
+    const presentation = this.presentation;
+    if (analytics == null || presentation == null) return;
+    analytics.track(presentation, eventType, detail);
+    analytics.flush();
+  }
+
+  // Restores are not attributed: they recover an earlier purchase rather than
+  // one this paywall view produced
   private async handleRestore(): Promise<void> {
     const transactions = await this.bridge.restore();
     if (transactions.length === 0) {

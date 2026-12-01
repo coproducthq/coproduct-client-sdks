@@ -11,6 +11,7 @@ import {
   type PaywallCallback,
   type PermissionCallback,
 } from './flowRuntime';
+import { FfiFlowAnalytics } from '../paywall/paywallAnalytics';
 import { LocalProgressStore } from './localProgressStore';
 import { platformScriptJs as bundledPlatformScriptJs } from './platformScript.generated';
 
@@ -72,6 +73,7 @@ export function CoproductOnboardingFlow(props: CoproductOnboardingFlowProps) {
       onOpenUrl,
       onShowPaywall,
       onNativeOperation,
+      analytics: client.flowAnalytics ?? new FfiFlowAnalytics(),
     });
     runtimeRef.current = runtime;
 
