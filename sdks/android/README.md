@@ -178,7 +178,7 @@ Paywall events:
 
 * `paywall_impression`
 * `paywall_action_tapped`, with the action `purchase`, `restore`, or `dismiss`
-* `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as Ask to Buy or a deferred Play purchase, reports none
+* `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as one Google Play defers, reports none
 * `paywall_closed`, with `duration_ms`
 
 ### Consent
