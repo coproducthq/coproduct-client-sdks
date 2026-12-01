@@ -35,7 +35,13 @@ Added onboarding and paywall event capture. `CoproductOnboardingFlow` records
 `paywall_closed`, and sends the paywall view with each purchase. Pass
 `placementFlag:` to `CoproductPaywall` to tag the view with the placement it
 came from. Set `analyticsEnabled` on `CoproductConfig`, or call
-`Coproduct.setAnalyticsEnabled(_:)`, to turn collection off.
+`Coproduct.setAnalyticsEnabled(_:)`, to turn collection off. Events go to
+`https://events.coproduct.app` unless you set `endpoint`. The SDK does not
+remember the choice, so pass your stored consent on each launch. A custom
+`CoproductClient` can return a `FlowAnalytics` from `flowAnalytics`, and its
+`OnboardingFlowGraph` must carry the flow `version`, or answers are not recorded.
+A custom `PaywallClient` can conform to `AttributedPaywallClient` to receive the
+paywall view with each purchase.
 
 Added `Coproduct.captureAttribution(url:)`, which saves UTM parameters from a
 link and sets first-touch and last-touch attributes for targeting rules.

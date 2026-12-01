@@ -696,6 +696,62 @@ Purchases and entitlements are recorded under one id. Leave `appUserId` out, as 
 You can still pass your own `appUserId`. If you do, make it a random UUID (version 4), never an email address, a username, or a sequential number, because the id alone decides whose purchases these are. New projects refuse an id of any other shape with the error `anonymous_id_required`.
 
 
+## **Analytics events**
+
+The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`. If you set your own `endpoint`, it sends events there too.
+
+Onboarding events:
+
+* `flow_started`
+* `screen_viewed`
+* `action_tapped`
+* `flow_completed`
+* `flow_dismissed`
+* `answer_selected`
+
+Paywall events:
+
+* `paywall_impression`
+* `paywall_action_tapped`, with the action `purchase`, `restore`, or `dismiss`
+* `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as Ask to Buy or a deferred Play purchase, reports none
+* `paywall_closed`, with `duration_ms`
+
+### **Consent**
+
+`analyticsEnabled` defaults to `true`. Pass `false` at startup to collect nothing, or call `client.setAnalyticsEnabled(enabled)` at any time. Turning collection off discards the events the SDK has buffered but not yet sent.
+
+The SDK does not persist the choice. Store the user's consent yourself and pass it on every launch.
+
+```typescript
+const client = await Coproduct.initialize(sdkKey, {
+  analyticsEnabled: userHasConsented,
+});
+
+// Later, when the user changes the choice
+client.setAnalyticsEnabled(false);
+```
+
+Purchases are attributed to the paywall view (`paywall_id`, `paywall_version`, `presentation_id`, `variation_key`, and `experiment_id`) even when analytics is off.
+
+### **Placement flag**
+
+Pass `placementFlag` to the paywall, with the key of the flag that chose it. Impressions and purchases then carry the variation and experiment the user saw.
+
+```tsx
+<CoproductPaywall
+  paywallId={paywallId}
+  sdkKey={sdkKey}
+  placementFlag="main-paywall"
+  onDismiss={close}
+/>
+```
+
+### **Custom onboarding adapters**
+
+A custom onboarding `CoproductClient` records events through the shared core unless it sets `flowAnalytics`.
+
+Set `version` on the `OnboardingFlowGraph` your adapter returns, using the version of the published flow. Without it, `answer_selected` is never recorded, because the core holds answers until it knows the flow version.
+
 ## **Feature flags**
 
 ### **What you can ask your agent to do**
