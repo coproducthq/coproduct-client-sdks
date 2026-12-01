@@ -757,3 +757,27 @@ describe('CoproductClient observation, handlers, state', () => {
     expect(seen).toEqual([event]);
   });
 });
+
+describe('CoproductClient.setAnalyticsEnabled', () => {
+  it('forwards the flag to the native client', () => {
+    const native = fakeNativeClient({ setAnalyticsEnabled: jest.fn() });
+    const client = new CoproductClient(native);
+    client.setAnalyticsEnabled(false);
+    client.setAnalyticsEnabled(true);
+    expect(native.setAnalyticsEnabled).toHaveBeenNthCalledWith(1, false);
+    expect(native.setAnalyticsEnabled).toHaveBeenNthCalledWith(2, true);
+  });
+
+  it('swallows a native failure instead of throwing into the host', () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const native = fakeNativeClient({
+      setAnalyticsEnabled: jest.fn(() => {
+        throw new Error('boom');
+      }),
+    });
+    expect(() =>
+      new CoproductClient(native).setAnalyticsEnabled(true)
+    ).not.toThrow();
+    spy.mockRestore();
+  });
+});

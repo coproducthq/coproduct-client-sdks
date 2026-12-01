@@ -153,6 +153,11 @@ export type CoproductInitializeOptions = {
    */
   apiBaseUrl?: string;
   pollOnForeground?: boolean;
+  /**
+   * Send onboarding and paywall analytics events. Defaults to true. Turn it
+   * off at runtime with CoproductClient.setAnalyticsEnabled.
+   */
+  analyticsEnabled?: boolean;
   // Per-request timeout applied by the default FetchTransport. Ignored when
   // a caller supplies their own `transport`. Mirrors iOS's
   // CoproductConfig.requestTimeout (Task 9's "Interfaces" note anticipates
@@ -324,6 +329,7 @@ async function runInitialize(
     anonymousId: options.anonymousId,
     endpoint: options.endpoint,
     pollOnForeground,
+    analyticsEnabled: options.analyticsEnabled ?? true,
   };
 
   const nativeClient = await nativeInitialize(

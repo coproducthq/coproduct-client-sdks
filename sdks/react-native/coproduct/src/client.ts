@@ -199,6 +199,18 @@ export class CoproductClient {
       });
   }
 
+  /**
+   * Turns analytics collection on or off at runtime. Turning it off discards
+   * buffered events. The SDK does not store the choice.
+   */
+  setAnalyticsEnabled(enabled: boolean): void {
+    try {
+      this.native.setAnalyticsEnabled(enabled);
+    } catch (error) {
+      console.error('[coproduct] setAnalyticsEnabled failed', error);
+    }
+  }
+
   signOut(): void {
     this.identitySerializer.enqueue(async () => {
       await this.native.signOut();
