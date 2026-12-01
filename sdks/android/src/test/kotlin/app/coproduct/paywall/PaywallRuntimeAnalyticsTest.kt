@@ -188,6 +188,17 @@ class PaywallRuntimeAnalyticsTest {
     }
 
     @Test
+    fun aCancelledPurchaseCoroutineReportsNoResultAndStillPropagates() = runTest {
+        val analytics = RecordingPaywallAnalytics()
+        val runtime = runtime(analytics, bridge = FakeBridge(purchase = { throw kotlinx.coroutines.CancellationException("scope closed") }))
+        runtime.onSnapshotLoaded(snapshot)
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            kotlinx.coroutines.runBlocking { runtime.handleNavigationRequest("coproduct-action:purchase?packageKey=monthly") }
+        }
+        assertTrue(analytics.tracked.none { it.eventType == "purchase_result" })
+    }
+
+    @Test
     fun restoresAreNotAttributed() = runTest {
         val analytics = RecordingPaywallAnalytics()
         val client = AttributedFakeClient()

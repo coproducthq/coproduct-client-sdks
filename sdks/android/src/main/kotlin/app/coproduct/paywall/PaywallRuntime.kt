@@ -4,6 +4,7 @@ import app.coproduct.paywall.models.Entitlement
 import app.coproduct.paywall.models.PackageKind
 import app.coproduct.paywall.models.PaywallSnapshot
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A native-side decision about a WebView navigation request. Deliberately
@@ -119,6 +120,9 @@ class PaywallRuntime(
 
         val result = try {
             bridge.purchaseForUser(productId, kind, appUserId)
+        } catch (e: CancellationException) {
+            // A cancelled scope is not a failed purchase, so it reports no result
+            throw e
         } catch (e: Throwable) {
             report(
                 "purchase_result",
