@@ -186,7 +186,7 @@ repository root:
 
 ```bash
 cargo build -p coproduct-ffi-uniffi
-(cd sdks/react-native/coproduct && yarn install --frozen-lockfile)
+(cd sdks/react-native/coproduct && yarn install --immutable)
 sdks/react-native/coproduct/node_modules/.bin/ubrn generate jsi bindings \
   --library --crate coproduct_ffi_uniffi \
   --ts-dir "$PWD/sdks/react-native/coproduct/src/generated" \
