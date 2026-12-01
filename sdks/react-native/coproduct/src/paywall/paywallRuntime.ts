@@ -20,6 +20,14 @@ import {
   type PaywallClient,
 } from './paywallClient';
 
+// A monotonic clock for durations, so a wall-clock change mid-view cannot
+// skew them. Falls back to Date.now when performance.now is unavailable
+function monotonicNowMs(): number {
+  const perf = (globalThis as { performance?: { now?: () => number } })
+    .performance;
+  return typeof perf?.now === 'function' ? perf.now() : Date.now();
+}
+
 export type PaywallNavigationDecision = 'prevent' | 'navigate';
 
 export type PaywallPurchaseErrorReason =
@@ -130,7 +138,7 @@ export class PaywallRuntime {
     this.snapshot = snapshot;
     if (!this.began) {
       this.began = true;
-      this.shownAt = Date.now();
+      this.shownAt = monotonicNowMs();
       this.presentation = this.analytics?.beginPresentation({
         paywallId: snapshot.paywallId,
         paywallVersion: snapshot.version,
@@ -319,7 +327,7 @@ export class PaywallRuntime {
     if (this.closed || this.presentation == null) return;
     this.closed = true;
     this.report('paywall_closed', {
-      durationMs: Math.max(0, Date.now() - this.shownAt),
+      durationMs: Math.max(0, monotonicNowMs() - this.shownAt),
     });
   }
 

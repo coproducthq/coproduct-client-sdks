@@ -66,6 +66,7 @@ export class RecordingFlowAnalytics implements FlowAnalytics {
     screenId?: string;
   }> = [];
   versions: Array<{ flowId: string; version: number }> = [];
+  placementsRead: string[] = [];
   paywallsRequested: string[] = [];
   answers: Array<{
     flowId: string;
@@ -101,8 +102,9 @@ export class RecordingFlowAnalytics implements FlowAnalytics {
     this.paywallsRequested.push(paywallId);
   }
 
-  notePlacementRead(_flagKey: string): void {
+  notePlacementRead(flagKey: string): void {
     this.calls.push('notePlacementRead');
+    this.placementsRead.push(flagKey);
   }
 
   trackAnswers(args: {

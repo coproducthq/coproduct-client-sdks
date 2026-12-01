@@ -108,6 +108,21 @@ function fakeNative(overrides: Partial<CoproductClientLike> = {}) {
   } as unknown as CoproductClientLike & Record<string, jest.Mock>;
 }
 
+describe('version clamping', () => {
+  it('clamps versions to the int32 range before the native call', () => {
+    const native = fakeNative();
+    const paywall = new FfiPaywallAnalytics(() => native);
+    paywall.beginPresentation({ paywallId: 'p', paywallVersion: 2 ** 40 });
+    expect(native.beginPaywallPresentation).toHaveBeenCalledWith(
+      'p',
+      2147483647,
+      undefined
+    );
+    new FfiFlowAnalytics(() => native).noteFlowVersion('f', -(2 ** 40));
+    expect(native.noteFlowVersion).toHaveBeenCalledWith('f', -2147483648);
+  });
+});
+
 describe('FfiPaywallAnalytics', () => {
   it('is a no-op until the SDK is initialized', () => {
     const analytics = new FfiPaywallAnalytics(() => undefined);

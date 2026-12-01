@@ -266,6 +266,14 @@ function flushInBackground(client: CoproductClientLike): void {
 }
 
 const UINT32_MAX = 4294967295;
+const INT32_MAX = 2147483647;
+const INT32_MIN = -2147483648;
+
+// Clamps a version to the signed 32-bit range the native bridge accepts, so
+// an out-of-range value reaches the core clamped instead of throwing
+function clampInt32(value: number): number {
+  return Math.min(Math.max(Math.trunc(value), INT32_MIN), INT32_MAX);
+}
 
 /**
  * The paywall analytics seam backed by the shared Rust core, reached through
@@ -288,7 +296,7 @@ export class FfiPaywallAnalytics implements PaywallAnalytics {
     if (client == null) return undefined;
     const p = client.beginPaywallPresentation(
       args.paywallId,
-      args.paywallVersion,
+      clampInt32(args.paywallVersion),
       args.placementFlag
     );
     return {
@@ -361,7 +369,7 @@ export class FfiFlowAnalytics implements FlowAnalytics {
   }
 
   noteFlowVersion(flowId: string, version: number): void {
-    this.clientSource()?.noteFlowVersion(flowId, version);
+    this.clientSource()?.noteFlowVersion(flowId, clampInt32(version));
   }
 
   notePaywallRequested(paywallId: string): void {
