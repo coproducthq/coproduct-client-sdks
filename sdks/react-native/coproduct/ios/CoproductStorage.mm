@@ -1,5 +1,6 @@
 #import "CoproductStorage.h"
 
+#import <AppTrackingTransparency/AppTrackingTransparency.h>
 #import <Foundation/Foundation.h>
 
 // The app's directory of the given kind. NSSearchPathForDirectoriesInDomains
@@ -41,6 +42,17 @@ RCT_EXPORT_MODULE()
     }
     [[NSFileManager defaultManager] createDirectoryAtPath:CoproductDirectoryPath(NSDocumentDirectory) withIntermediateDirectories:YES attributes:nil error:nil];
     return @([contents writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+}
+
+// An unanswered prompt reports allowed, because only a refusal stops events
+- (NSString *)trackingAuthorization {
+    switch (ATTrackingManager.trackingAuthorizationStatus) {
+        case ATTrackingManagerAuthorizationStatusDenied:
+        case ATTrackingManagerAuthorizationStatusRestricted:
+            return @"refused";
+        default:
+            return @"allowed";
+    }
 }
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:

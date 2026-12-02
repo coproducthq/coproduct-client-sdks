@@ -26,6 +26,7 @@ import { IdentitySerializer } from './identitySerializer';
 import { HttpPaywallClient } from './paywall/httpPaywallClient';
 import { observeDrain, type Cancellable } from './observation';
 import { captureUtm } from './utmStore';
+import type { AnalyticsConsent } from './analyticsConsent';
 
 // Int flag values travel as bigint over FFI (Rust's Int64). RN callers use
 // plain numbers, matching every other typed getter's ergonomics and avoiding
@@ -66,7 +67,8 @@ export class CoproductClient {
 
   constructor(
     private readonly native: CoproductClientLike,
-    private readonly identityLink?: CoproductClientIdentityLink
+    private readonly identityLink?: CoproductClientIdentityLink,
+    private readonly analyticsConsent?: AnalyticsConsent
   ) {}
 
   // MARK: Typed getters (never throw; the native client always returns the
@@ -201,9 +203,24 @@ export class CoproductClient {
 
   /**
    * Turns analytics collection on or off at runtime. Turning it off discards
-   * buffered events. The SDK does not store the choice.
+   * buffered events and stops every analytics request. The SDK does not store
+   * the choice, so pass analyticsEnabled to initialize on each launch.
+   * Turning it on still sends nothing while the user refuses tracking on iOS,
+   * unless respectsTrackingAuthorization is false.
    */
   setAnalyticsEnabled(enabled: boolean): void {
+    if (this.analyticsConsent) {
+      this.analyticsConsent.setHostEnabled(enabled);
+    } else {
+      this.applyAnalyticsEnabled(enabled);
+    }
+  }
+
+  /**
+   * Passes the combined analytics decision to the native client. Internal:
+   * called by the consent gate initialize builds.
+   */
+  applyAnalyticsEnabled(enabled: boolean): void {
     try {
       this.native.setAnalyticsEnabled(enabled);
     } catch (error) {

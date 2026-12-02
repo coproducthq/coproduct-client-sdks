@@ -3,6 +3,7 @@ jest.mock('../utmStore', () => ({
 }));
 
 import { CoproductClient } from '../client';
+import { AnalyticsConsent } from '../analyticsConsent';
 import { captureUtm } from '../utmStore';
 import {
   BoolDelivery,
@@ -779,5 +780,21 @@ describe('CoproductClient.setAnalyticsEnabled', () => {
       new CoproductClient(native).setAnalyticsEnabled(true)
     ).not.toThrow();
     spy.mockRestore();
+  });
+
+  it('keeps analytics off when the host turns it on while tracking is refused', () => {
+    const native = fakeNativeClient({ setAnalyticsEnabled: jest.fn() });
+    const consent = new AnalyticsConsent({
+      hostEnabled: false,
+      respectsTrackingAuthorization: true,
+      readTracking: () => 'refused',
+    });
+    const client = new CoproductClient(native, undefined, consent);
+    consent.start((enabled) => client.applyAnalyticsEnabled(enabled));
+
+    client.setAnalyticsEnabled(true);
+
+    expect(native.setAnalyticsEnabled).not.toHaveBeenCalled();
+    consent.stop();
   });
 });
