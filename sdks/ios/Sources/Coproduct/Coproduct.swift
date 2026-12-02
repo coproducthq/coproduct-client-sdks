@@ -390,38 +390,6 @@ public enum Coproduct {
     public static func shutdown() async {
         await Instances.shared.shutdown()
     }
-
-    /// Turn on GPS geo-fence targeting. Requests OS location permission (the first
-    /// and only prompt), then starts a foreground refresh loop at the default
-    /// 2-minute cadence, publishing `device_location` so geo-fence rules evaluate
-    /// live. Opt-in: nothing happens until the host calls this. Returns whether
-    /// permission was granted. A call before initialize logs and returns false.
-    @discardableResult
-    public static func enableLocation() async -> Bool {
-        guard let monitor = Instances.shared.locationMonitor() else {
-            NSLog("[Coproduct] enableLocation called before initialize")
-            return false
-        }
-        return await monitor.enable()
-    }
-
-    /// Set the foreground refresh interval in seconds, enabling location if it was
-    /// not already. `0` takes a single fix without a repeating loop; values below a
-    /// 30-second floor are clamped. Returns whether permission was granted.
-    @discardableResult
-    public static func setLocationUpdateInterval(_ seconds: TimeInterval) async -> Bool {
-        guard let monitor = Instances.shared.locationMonitor() else {
-            NSLog("[Coproduct] setLocationUpdateInterval called before initialize")
-            return false
-        }
-        return await monitor.setInterval(seconds)
-    }
-
-    /// Read one GPS fix on demand and publish it. A no-op until location has been
-    /// enabled.
-    public static func refreshLocation() async {
-        await Instances.shared.locationMonitor()?.refreshNow()
-    }
 }
 
 public enum EvaluationHookStage: Sendable, Equatable {
@@ -573,20 +541,21 @@ extension CoproductError {
 /// late completion cannot resurrect the instance. The stored instance also
 /// remembers the sdk key it was initialized with so a re-init with a different
 /// key can warn without exporting the secret back over FFI
-final class Instances: @unchecked Sendable {
-    static let shared = Instances()
+package final class Instances: @unchecked Sendable {
+    package static let shared = Instances()
     private let lock = NSLock()
 
     /// A client paired with the sdk key it was initialized with. The key is
     /// kept in Swift only and never crosses FFI again. The host-driven polling
     /// timer and the network monitor are retained here so they live exactly as
-    /// long as the instance and are cancelled when the instance shuts down
+    /// long as the instance and are cancelled when the instance shuts down. The
+    /// location source is built on first use, so it starts nil
     private struct Stored {
         let client: CoproductFFI.CoproductClient
         let sdkKey: String
         let timer: HostTimer?
         let networkMonitor: NetworkMonitor?
-        let locationMonitor: LocationMonitor?
+        var locationSource: (any LocationSource)?
         let secureStore: AnonymousIdCapturingSecureStore
         let identityLinker: IdentityLinker
     }
@@ -609,10 +578,28 @@ final class Instances: @unchecked Sendable {
         return _defaultInstance?.client
     }
 
-    func locationMonitor() -> LocationMonitor? {
+    /// The live location source for the current instance, built on first use
+    /// from the registered factory. Nil before initialize or when no location
+    /// support is registered. Built under the instance lock so a concurrent
+    /// shutdown either takes it with the instance and cancels it, or runs first
+    /// and leaves nothing to build against
+    package func locationSource() -> (any LocationSource)? {
+        // Read the factory before taking the instance lock so the two locks
+        // never nest
+        guard let makeSource = LocationRegistry.registeredMakeSource() else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        return _defaultInstance?.locationMonitor
+        guard let stored = _defaultInstance else { return nil }
+        if let existing = stored.locationSource { return existing }
+        // Each fix publishes device_location so a geo-fence re-evaluates through
+        // the observer fanout, and persists it for the next launch's seed. A weak
+        // capture keeps the source from retaining a shut-down client
+        let source = makeSource { [weak inner = stored.client] lat, lng in
+            inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
+            LocationStore().write(lat: lat, lng: lng)
+        }
+        _defaultInstance?.locationSource = source
+        return source
     }
 
     func anonymousId() -> String? {
@@ -716,22 +703,13 @@ final class Instances: @unchecked Sendable {
             }
         )
 
-        // Constructed but NOT enabled: location is opt-in. Each fix publishes
-        // device_location (so a geo-fence re-evaluates through the observer fanout)
-        // and persists for the next launch's seed. A weak capture keeps the monitor
-        // from retaining a shut-down client
-        let locationMonitor = LocationMonitor { [weak inner] lat, lng in
-            inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
-            LocationStore().write(lat: lat, lng: lng)
-        }
-
         guard storeIfCurrent(
             Stored(
                 client: inner,
                 sdkKey: sdkKey,
                 timer: timer,
                 networkMonitor: networkMonitor,
-                locationMonitor: locationMonitor,
+                locationSource: nil,
                 secureStore: secureStore,
                 identityLinker: IdentityLinker(
                     client: HttpPaywallClient(
@@ -749,7 +727,6 @@ final class Instances: @unchecked Sendable {
             // cancellation so the caller never sees initialize succeed against a
             // torn-down SDK
             networkMonitor.cancel()
-            locationMonitor.cancel()
             await inner.shutdown()
             throw CoproductError.cancelledByShutdown
         }
@@ -941,7 +918,7 @@ final class Instances: @unchecked Sendable {
         // closure races against the in-flight shutdown
         stored?.timer?.stop()
         stored?.networkMonitor?.cancel()
-        stored?.locationMonitor?.cancel()
+        stored?.locationSource?.cancel()
         await stored?.client.shutdown()
     }
 }
