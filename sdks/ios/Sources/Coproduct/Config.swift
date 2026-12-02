@@ -32,8 +32,16 @@ public struct CoproductConfig: Sendable {
     public var pollOnForeground: Bool
 
     /// Send onboarding and paywall analytics events. Default true. Turn it off
-    /// at runtime with `Coproduct.setAnalyticsEnabled(_:)`
+    /// at runtime with `Coproduct.setAnalyticsEnabled(_:)`. While it is off the
+    /// SDK keeps no events and makes no analytics request
     public var analyticsEnabled: Bool
+
+    /// Stop analytics events while the user has refused tracking in Apple's App
+    /// Tracking Transparency prompt, or tracking is restricted on the device.
+    /// Default true. The SDK reads the answer and never shows the prompt. An
+    /// unanswered prompt does not stop events, and a new answer takes effect
+    /// when the app becomes active again
+    public var respectsTrackingAuthorization: Bool
 
     /// OpenFeature evaluation listener. Forwarded to the client after init when set
     public var evaluationListener: (any EvaluationListener)?
@@ -58,6 +66,7 @@ public struct CoproductConfig: Sendable {
         endpoint: String? = nil,
         pollOnForeground: Bool = true,
         analyticsEnabled: Bool = true,
+        respectsTrackingAuthorization: Bool = true,
         evaluationListener: (any EvaluationListener)? = nil,
         requestTimeout: TimeInterval? = nil,
         apiBaseUrl: String = "https://api.coproduct.app"
@@ -70,6 +79,7 @@ public struct CoproductConfig: Sendable {
         self.endpoint = endpoint
         self.pollOnForeground = pollOnForeground
         self.analyticsEnabled = analyticsEnabled
+        self.respectsTrackingAuthorization = respectsTrackingAuthorization
         self.evaluationListener = evaluationListener
         self.requestTimeout = requestTimeout
         self.apiBaseUrl = apiBaseUrl

@@ -70,14 +70,17 @@ public enum Coproduct {
     }
 
     /// Turn analytics collection on or off at runtime. Turning it off discards
-    /// buffered events. The SDK does not store the choice. A call before
-    /// initialize logs and does nothing.
+    /// buffered events and stops every analytics request. The SDK does not
+    /// store the choice, so pass it in ``CoproductConfig/analyticsEnabled`` on
+    /// each launch. Turning it on still sends nothing while the user refuses
+    /// tracking, unless ``CoproductConfig/respectsTrackingAuthorization`` is
+    /// false. A call before initialize logs and does nothing.
     public static func setAnalyticsEnabled(_ enabled: Bool) {
-        guard let client = Instances.shared.defaultInstance() else {
+        guard let consent = Instances.shared.analyticsConsent() else {
             logIdentityBeforeInitialize("setAnalyticsEnabled")
             return
         }
-        client.setAnalyticsEnabled(enabled: enabled)
+        consent.setHostEnabled(enabled)
     }
 
     /// Clear the identified user and return to an anonymous identity.
@@ -569,6 +572,7 @@ package final class Instances: @unchecked Sendable {
         var locationSource: (any LocationSource)?
         let secureStore: AnonymousIdCapturingSecureStore
         let identityLinker: IdentityLinker
+        let analyticsConsent: AnalyticsConsent
     }
 
     private var _defaultInstance: Stored?
@@ -625,6 +629,12 @@ package final class Instances: @unchecked Sendable {
         return _defaultInstance?.secureStore.anonymousId
     }
 
+    func analyticsConsent() -> AnalyticsConsent? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _defaultInstance?.analyticsConsent
+    }
+
     func identityLinker() -> IdentityLinker? {
         lock.lock()
         defer { lock.unlock() }
@@ -669,9 +679,17 @@ package final class Instances: @unchecked Sendable {
         // Wrap whichever secure store is in use so the anonymous id the core
         // reads or writes through it is remembered for the anonymousId accessor
         let secureStore = AnonymousIdCapturingSecureStore(inner: config.secureStore ?? KeychainSecureStore())
+        // The core starts with the combined decision, so a launch after the user
+        // refused tracking never sends the events a previous launch left queued
+        let consent = AnalyticsConsent(
+            hostEnabled: config.analyticsEnabled,
+            respectsTrackingAuthorization: config.respectsTrackingAuthorization
+        )
+        var coreConfig = config
+        coreConfig.analyticsEnabled = consent.isEnabled
         let inner: CoproductFFI.CoproductClient
         do {
-            inner = try await Self.doInitialize(sdkKey: sdkKey, config: config, secureStore: secureStore)
+            inner = try await Self.doInitialize(sdkKey: sdkKey, config: coreConfig, secureStore: secureStore)
         } catch {
             // If a shutdown ran during this init, always report the same
             // cancelled error instead of whatever the cancelled work threw, so
@@ -735,7 +753,8 @@ package final class Instances: @unchecked Sendable {
                         session: IdentityLinker.sessionOverrideForTesting ?? .shared
                     ),
                     anonymousId: { [secureStore] in secureStore.anonymousId }
-                )
+                ),
+                analyticsConsent: consent
             ),
             generation: claimedGeneration
         ) else {
@@ -748,6 +767,9 @@ package final class Instances: @unchecked Sendable {
             throw CoproductError.cancelledByShutdown
         }
 
+        consent.start { [weak inner] enabled in
+            inner?.setAnalyticsEnabled(enabled: enabled)
+        }
         timer.start()
         networkMonitor.start()
         // Signal reactive surfaces that subscribed before a default instance
@@ -949,6 +971,7 @@ package final class Instances: @unchecked Sendable {
         // Cancel the recurring poll before tearing down the client so no fire
         // closure races against the in-flight shutdown
         stored?.timer?.stop()
+        stored?.analyticsConsent.stop()
         stored?.networkMonitor?.cancel()
         stored?.locationSource?.cancel()
         await stored?.client.shutdown()

@@ -12,6 +12,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertNil(config.endpoint)
         XCTAssertEqual(config.pollOnForeground, true)
         XCTAssertTrue(config.analyticsEnabled)
+        XCTAssertTrue(config.respectsTrackingAuthorization)
         XCTAssertNil(config.evaluationListener)
         // requestTimeout defaults to nil meaning the platform transport uses
         // its native default (URLSession 60s on iOS)

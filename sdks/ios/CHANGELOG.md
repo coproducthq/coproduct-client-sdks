@@ -45,6 +45,12 @@ answers are recorded only when the snapshot lists the flow's version.
 A custom `PaywallClient` can conform to `AttributedPaywallClient` to receive the
 paywall view with each purchase.
 
+Analytics also follow the user's App Tracking Transparency answer. While the
+user has refused tracking, or tracking is restricted, the SDK records nothing
+and sends no analytics request. An unanswered prompt does not stop events, and
+the SDK never shows the prompt. Set `respectsTrackingAuthorization` to `false`
+on `CoproductConfig` to send events whatever the answer.
+
 Added `Coproduct.captureAttribution(url:)`, which saves UTM parameters from a
 link and sets first-touch and last-touch attributes for targeting rules.
 

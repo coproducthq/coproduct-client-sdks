@@ -541,7 +541,7 @@ Paywall events:
 
 ### **Consent**
 
-`analyticsEnabled` defaults to `true`. Pass `false` at startup to collect nothing, or call `Coproduct.setAnalyticsEnabled(_:)` at any time. Turning collection off discards the events the SDK has buffered but not yet sent.
+`analyticsEnabled` defaults to `true`. Pass `false` at startup to collect nothing and make no analytics request, or call `Coproduct.setAnalyticsEnabled(_:)` at any time. Turning collection off discards the events the SDK has buffered but not yet sent.
 
 The SDK does not persist the choice. Store the user's consent yourself and pass it on every launch.
 
@@ -553,6 +553,14 @@ try await Coproduct.initialize(sdkKey: sdkKey, config: config)
 // Later, when the user changes the choice
 Coproduct.setAnalyticsEnabled(false)
 ```
+
+### **App Tracking Transparency**
+
+The SDK also follows the user's answer to Apple's App Tracking Transparency prompt. While the user has refused tracking, or tracking is restricted on the device, the SDK records nothing and sends no analytics request, even when `analyticsEnabled` is `true`. An unanswered prompt does not stop events.
+
+The SDK reads the answer and never shows the prompt, so it needs no `NSUserTrackingUsageDescription` of its own. A new answer takes effect when the app becomes active again, which includes the moment the prompt closes.
+
+Set `respectsTrackingAuthorization` to `false` to send events whatever the answer, for example when your privacy review treats them as first-party analytics.
 
 Purchases are attributed to the paywall view (`paywall_id`, `paywall_version`, `presentation_id`, `variation_key`, and `experiment_id`) even when analytics is off.
 
