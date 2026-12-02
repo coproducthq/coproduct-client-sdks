@@ -405,7 +405,7 @@ async fn send_batch(target: &FlushTarget, events: &[SdkEvent]) -> Option<SendRes
     .ok()?;
     let request = HttpRequest {
         method: HttpMethod::Post,
-        url: format!("{}/v1/events", target.endpoint.trim_end_matches('/')),
+        url: format!("{}/v1/collect", target.endpoint.trim_end_matches('/')),
         headers: vec![
             HttpHeader {
                 name: "Authorization".to_string(),

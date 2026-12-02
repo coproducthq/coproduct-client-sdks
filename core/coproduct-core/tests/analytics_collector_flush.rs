@@ -186,7 +186,7 @@ async fn a_terminal_event_makes_the_flush_send_one_request() {
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
     assert_eq!(request.method, HttpMethod::Post);
-    assert_eq!(request.url, "https://sdk.example.test/v1/events");
+    assert_eq!(request.url, "https://sdk.example.test/v1/collect");
     let header = |name: &str| {
         request
             .headers

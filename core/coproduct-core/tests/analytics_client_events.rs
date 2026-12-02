@@ -84,7 +84,7 @@ fn sent_events(transport: &RecordingTransport) -> Vec<serde_json::Value> {
         .0
         .lock()
         .iter()
-        .filter(|r| r.url.ends_with("/v1/events"))
+        .filter(|r| r.url.ends_with("/v1/collect"))
         .flat_map(|r| {
             let body: serde_json::Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
             body["events"].as_array().unwrap().clone()
@@ -602,7 +602,7 @@ fn event_urls(transport: &RecordingTransport) -> Vec<String> {
         .0
         .lock()
         .iter()
-        .filter(|r| r.url.ends_with("/v1/events"))
+        .filter(|r| r.url.ends_with("/v1/collect"))
         .map(|r| r.url.clone())
         .collect()
 }
@@ -618,7 +618,7 @@ async fn sent_paywall_batch(config: CoproductConfig) -> Vec<String> {
 #[tokio::test(flavor = "current_thread")]
 async fn events_go_to_the_events_host_by_default() {
     let urls = sent_paywall_batch(CoproductConfig::default()).await;
-    assert_eq!(urls, vec!["https://events.coproduct.app/v1/events"]);
+    assert_eq!(urls, vec!["https://events.coproduct.app/v1/collect"]);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -628,5 +628,5 @@ async fn events_follow_an_endpoint_the_host_sets() {
         ..CoproductConfig::default()
     })
     .await;
-    assert_eq!(urls, vec!["http://127.0.0.1:8788/v1/events"]);
+    assert_eq!(urls, vec!["http://127.0.0.1:8788/v1/collect"]);
 }

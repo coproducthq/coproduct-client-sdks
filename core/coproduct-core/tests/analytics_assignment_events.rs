@@ -142,7 +142,7 @@ async fn sent_assignments(
         .0
         .lock()
         .iter()
-        .filter(|r| r.url.ends_with("/v1/events"))
+        .filter(|r| r.url.ends_with("/v1/collect"))
         .flat_map(|r| {
             let body: serde_json::Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
             body["events"].as_array().unwrap().clone()
@@ -235,7 +235,7 @@ async fn a_paywall_presentation_logs_the_assignment_before_the_impression() {
         .0
         .lock()
         .iter()
-        .filter(|r| r.url.ends_with("/v1/events"))
+        .filter(|r| r.url.ends_with("/v1/collect"))
         .flat_map(|r| {
             let body: serde_json::Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
             body["events"].as_array().unwrap().clone()

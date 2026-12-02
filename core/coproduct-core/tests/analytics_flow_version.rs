@@ -87,7 +87,7 @@ async fn sent_flow_events(
         .0
         .lock()
         .iter()
-        .filter(|r| r.url.ends_with("/v1/events"))
+        .filter(|r| r.url.ends_with("/v1/collect"))
         .flat_map(|r| {
             let body: serde_json::Value = serde_json::from_slice(r.body.as_ref().unwrap()).unwrap();
             body["events"].as_array().unwrap().clone()
