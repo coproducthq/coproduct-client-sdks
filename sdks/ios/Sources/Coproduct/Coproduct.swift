@@ -947,8 +947,8 @@ final class Instances: @unchecked Sendable {
 }
 
 // User agent sent on every snapshot fetch, identifying the
-// platform. The version is a development version token
-let coproductUserAgent = "coproduct-ios/0.0.1-dev"
+// platform and the released SDK version
+let coproductUserAgent = "coproduct-ios/\(coproductSDKVersion)"
 
 // Free functions rather than members of the Coproduct namespace so the
 // unqualified initialize call resolves to the generated module-level
