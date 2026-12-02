@@ -5,7 +5,7 @@ import XCTest
 // The request is best-effort, so these tests assert both what is sent and that
 // nothing about it can fail or repeat
 final class IdentityLinkTests: XCTestCase {
-    private static let validKey = "cpk_mob_" + String(repeating: "l", count: 32)
+    private static let validKey = "cpk_mob_" + String(repeating: "w", count: 32)
 
     // Records every request the stub sees. The handler runs on a URL loading
     // thread, so the storage is lock-guarded
