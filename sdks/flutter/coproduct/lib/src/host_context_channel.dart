@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'analytics_consent.dart';
 import 'errors.dart';
 import 'session.dart';
 
@@ -38,6 +39,22 @@ class HostContextChannel {
       throw const HostContextUnavailable();
     }
     return HostInfo.fromChannel(raw);
+  }
+
+  /// Reads the user's App Tracking Transparency answer without showing the
+  /// prompt. Only iOS has the prompt, so every other platform reports allowed
+  /// without a channel call. A failed read throws, so the caller keeps its
+  /// last answer
+  Future<TrackingAuthorization> readTrackingAuthorization() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return TrackingAuthorization.allowed;
+    }
+    final answer = await _channel.invokeMethod<String>(
+      'readTrackingAuthorization',
+    );
+    return answer == 'refused'
+        ? TrackingAuthorization.refused
+        : TrackingAuthorization.allowed;
   }
 
   /// Runs the native session transaction. Side-effecting, since it may count a

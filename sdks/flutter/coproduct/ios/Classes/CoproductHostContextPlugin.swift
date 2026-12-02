@@ -1,3 +1,4 @@
+import AppTrackingTransparency
 import Flutter
 import UIKit
 
@@ -72,6 +73,20 @@ public class CoproductHostContextPlugin: NSObject, FlutterPlugin {
         networkObserver.cancel()
     }
 
+    /// The App Tracking Transparency answer as "refused" or "allowed". Reading
+    /// it never shows the prompt. An unanswered prompt reports allowed,
+    /// because only a refusal stops events
+    static func trackingAuthorization() -> String {
+        switch ATTrackingManager.trackingAuthorizationStatus {
+        case .denied, .restricted:
+            return "refused"
+        case .authorized, .notDetermined:
+            return "allowed"
+        @unknown default:
+            return "allowed"
+        }
+    }
+
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
         case "readDeviceType":
@@ -92,6 +107,8 @@ public class CoproductHostContextPlugin: NSObject, FlutterPlugin {
                 ).begin()
                 DispatchQueue.main.async { result(pair?.channelValue) }
             }
+        case "readTrackingAuthorization":
+            result(Self.trackingAuthorization())
         default:
             result(FlutterMethodNotImplemented)
         }

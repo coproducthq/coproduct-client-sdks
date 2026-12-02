@@ -49,6 +49,9 @@ abstract interface class NativeBridge<H extends Object> {
   /// development or staging environment, and [configured] otherwise.
   Duration effectivePollInterval(H handle, Duration configured);
 
+  /// Turns analytics collection on or off. Off drops queued events.
+  void setAnalyticsEnabled(H handle, bool enabled);
+
   /// Sets the core shutdown latch and tears the client down.
   Future<void> shutdown(H handle);
 }
@@ -129,6 +132,10 @@ class FrbNativeBridge implements NativeBridge<frb.CoproductClientHandle> {
       configuredUs: configured.inMicroseconds,
     ),
   );
+
+  @override
+  void setAnalyticsEnabled(frb.CoproductClientHandle handle, bool enabled) =>
+      frb.setAnalyticsEnabled(client: handle, enabled: enabled);
 
   @override
   Future<void> shutdown(frb.CoproductClientHandle handle) =>
