@@ -21,6 +21,12 @@ final class LocationStore {
         defaults.set(true, forKey: Self.hasFixKey)
     }
 
+    func clear() {
+        defaults.removeObject(forKey: Self.latKey)
+        defaults.removeObject(forKey: Self.lngKey)
+        defaults.removeObject(forKey: Self.hasFixKey)
+    }
+
     // The auto-populated attribute a stored fix contributes, or an empty map when
     // none is stored, so an unset location leaves geo-fence rules to fall through
     func locationAttributes() -> [String: AttributeValue] {

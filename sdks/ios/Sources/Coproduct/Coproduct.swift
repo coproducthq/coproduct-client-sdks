@@ -593,11 +593,17 @@ package final class Instances: @unchecked Sendable {
         if let existing = stored.locationSource { return existing }
         // Each fix publishes device_location so a geo-fence re-evaluates through
         // the observer fanout, and persists it for the next launch's seed. A weak
-        // capture keeps the source from retaining a shut-down client
-        let source = makeSource { [weak inner = stored.client] lat, lng in
-            inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
-            LocationStore().write(lat: lat, lng: lng)
-        }
+        // capture keeps the source from retaining a shut-down client. A
+        // revocation deletes the saved fix so the next launch does not restore
+        // it. The live attribute stays until relaunch because the core's
+        // auto-populated layer has no removal path
+        let source = makeSource(
+            { [weak inner = stored.client] lat, lng in
+                inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
+                LocationStore().write(lat: lat, lng: lng)
+            },
+            { LocationStore().clear() }
+        )
         _defaultInstance?.locationSource = source
         return source
     }
@@ -803,11 +809,26 @@ package final class Instances: @unchecked Sendable {
         for (key, value) in UtmStore().utmAttributes() {
             autoAttributes[key] = value
         }
-        // Seed device_location from the last stored fix so a geo-fence can evaluate
-        // from the last known position at launch. Live acquisition starts only when
-        // the host enables location, never here, so no permission prompt appears
-        for (key, value) in LocationStore().locationAttributes() {
-            autoAttributes[key] = value
+        // Seed device_location from the last stored fix so a geo-fence evaluates
+        // at launch. The permission check never prompts. Unregistered support or
+        // a missed deadline skips the restore and keeps the fix, and a denied or
+        // restricted permission deletes it. The fix is read once, before the
+        // check, because nothing can save a newer one before the instance is
+        // visible
+        let savedLocation = LocationStore().locationAttributes()
+        if !savedLocation.isEmpty {
+            switch await LocationRegistry.savedLocationPermission() {
+            case .permitted:
+                for (key, value) in savedLocation {
+                    autoAttributes[key] = value
+                }
+            case .revoked:
+                LocationStore().clear()
+            case .timedOut:
+                NSLog("[Coproduct] location permission check timed out, launching without the saved location")
+            case .unregistered:
+                break
+            }
         }
         await client.setAutoPopulatedNow(attributes: autoAttributes)
 

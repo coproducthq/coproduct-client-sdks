@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 @testable import Coproduct
 @testable import CoproductLocation
@@ -48,25 +49,80 @@ final class CoproductLocationTests: XCTestCase {
         try? FileManager.default.removeItem(at: caches.appendingPathComponent("coproduct"))
     }
 
+    // Serves one flag that turns on near the saved fix and one that is always
+    // on, so a test can tell the snapshot has landed
+    private final class GeoTransport: HostTransport, @unchecked Sendable {
+        func request(req _: HttpRequest) async throws -> HttpResponse {
+            let json = """
+            {"snapshot":{"schemaVersion":1,"version":1,"generatedAt":"2026-01-01T00:00:00Z",\
+            "environment":{"slug":"test","projectKey":"test"},\
+            "flags":[\
+            {"key":"near-saved","type":"BOOL","enabled":true,"isPaused":false,\
+            "variations":[{"key":"on","value":true},{"key":"off","value":false}],\
+            "offVariation":"off","fallthroughVariation":"off",\
+            "targetingRules":[{"rule_id":"00000000-0000-4000-8000-0000000000e1",\
+            "condition":{"type":"attribute","attribute":"device_location","operator":"within_radius","values":["3.5","4.5","1000"]},\
+            "coverage":10000,"rollout":{"type":"variation","variation":"on"}}],\
+            "prerequisites":[],"experiment":null},\
+            {"key":"always-on","type":"BOOL","enabled":true,"isPaused":false,\
+            "variations":[{"key":"on","value":true},{"key":"off","value":false}],\
+            "offVariation":"off","fallthroughVariation":"on",\
+            "targetingRules":[],"prerequisites":[],"experiment":null}],"segments":[]},\
+            "sdkContext":{"timezone":"UTC"}}
+            """
+            return HttpResponse(status: 200, body: Data(json.utf8), headers: [HttpHeader(name: "ETag", value: "v1")])
+        }
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value = 0
+
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return _value
+        }
+
+        func increment() {
+            lock.lock()
+            _value += 1
+            lock.unlock()
+        }
+    }
+
     override func setUp() async throws {
         await Coproduct.shutdown()
         Self.clearSnapshotCache()
+        LocationStore().clear()
         LocationRegistry.resetForTesting()
+        // A long deadline keeps a busy CI machine from timing out the faked
+        // status read these tests expect to finish
+        LocationRegistry.savedLocationCheckDeadlineForTesting = 10
     }
 
     override func tearDown() async throws {
         await Coproduct.shutdown()
         Self.clearSnapshotCache()
+        LocationStore().clear()
         LocationRegistry.resetForTesting()
     }
 
-    private func initialize() async throws {
+    private func initialize(transport: any HostTransport = TestTransport()) async throws {
         let config = CoproductConfig(
             startupTimeout: 2,
-            transport: TestTransport(),
+            transport: transport,
             secureStore: TestSecureStore()
         )
         try await Coproduct.initialize(sdkKey: Self.validKey, config: config)
+    }
+
+    private func waitForFlag(_ key: String) async throws -> Bool {
+        for _ in 0..<200 {
+            if Coproduct.getBool(key, default: false) { return true }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return false
     }
 
     func testEnableLocationBeforeInitializeReturnsFalse() async throws {
@@ -131,6 +187,157 @@ final class CoproductLocationTests: XCTestCase {
     func testSetLocationUpdateIntervalRegistersLocationSupportBeforeInitialize() async throws {
         _ = await Coproduct.setLocationUpdateInterval(60)
         XCTAssertTrue(LocationRegistry.isRegistered)
+    }
+
+    // Each status a user can leave the app in, read through a fake so no test
+    // touches real authorization status
+    func testSavedLocationIsPermittedUnlessDeniedOrRestricted() {
+        let cases: [(CLAuthorizationStatus, Bool)] = [
+            (.authorizedWhenInUse, true),
+            (.authorizedAlways, true),
+            (.notDetermined, true),
+            (.denied, false),
+            (.restricted, false),
+        ]
+        for (status, expected) in cases {
+            let check = savedLocationCheck(authorizationStatus: { status })
+            XCTAssertEqual(check(), expected, "status \(status.rawValue)")
+        }
+    }
+
+    private static func writeSavedFix() {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+    }
+
+    private static func hasSavedFix() -> Bool {
+        !LocationStore().locationAttributes().isEmpty
+    }
+
+    // Registers the real monitor and mapping, with only the status read faked
+    private func registerLocationSupport(status: CLAuthorizationStatus) {
+        Coproduct.registerLocationSupport(authorizationStatus: { status })
+    }
+
+    private func initializeWithSavedFix(status: CLAuthorizationStatus) async throws -> Bool {
+        Self.writeSavedFix()
+        registerLocationSupport(status: status)
+        try await initialize(transport: GeoTransport())
+        let landed = try await waitForFlag("always-on")
+        XCTAssertTrue(landed, "the snapshot landed")
+        return Coproduct.getBool("near-saved", default: false)
+    }
+
+    func testInitializeRestoresTheSavedFixWhenAuthorized() async throws {
+        let restored = try await initializeWithSavedFix(status: .authorizedWhenInUse)
+        XCTAssertTrue(restored)
+        XCTAssertTrue(Self.hasSavedFix())
+    }
+
+    func testInitializeRestoresTheSavedFixWhenNotDetermined() async throws {
+        let restored = try await initializeWithSavedFix(status: .notDetermined)
+        XCTAssertTrue(restored, "an expired one-time grant still restores the saved fix")
+        XCTAssertTrue(Self.hasSavedFix())
+    }
+
+    func testInitializeDeletesTheSavedFixWhenDenied() async throws {
+        let restored = try await initializeWithSavedFix(status: .denied)
+        XCTAssertFalse(restored)
+        XCTAssertFalse(Self.hasSavedFix())
+    }
+
+    func testInitializeDeletesTheSavedFixWhenRestricted() async throws {
+        let restored = try await initializeWithSavedFix(status: .restricted)
+        XCTAssertFalse(restored)
+        XCTAssertFalse(Self.hasSavedFix())
+    }
+
+    func testMonitorTickRevokesWhenDenied() async {
+        await assertTickRevokes(status: .denied)
+    }
+
+    func testMonitorTickRevokesWhenRestricted() async {
+        await assertTickRevokes(status: .restricted)
+    }
+
+    private func assertTickRevokes(status: CLAuthorizationStatus) async {
+        let revoked = Counter()
+        let fixes = Counter()
+        let monitor = LocationMonitor(
+            onFix: { _, _ in fixes.increment() },
+            onRevoke: { revoked.increment() },
+            authorizationStatus: { status }
+        )
+        await monitor.tick()
+        XCTAssertEqual(revoked.value, 1, "status \(status.rawValue)")
+        XCTAssertEqual(fixes.value, 0)
+        monitor.cancel()
+    }
+
+    func testEnableRevokesWhenDenied() async {
+        await assertEnable(status: .denied, revokes: true)
+    }
+
+    func testEnableRevokesWhenRestricted() async {
+        await assertEnable(status: .restricted, revokes: true)
+    }
+
+    func testEnableDoesNotRevokeWhenNotDetermined() async {
+        await assertEnable(status: .notDetermined, revokes: false)
+    }
+
+    func testSetIntervalRevokesWhenDenied() async {
+        await assertEnable(status: .denied, revokes: true, throughSetInterval: true)
+    }
+
+    // The permission request is faked as refused, so nothing prompts
+    private func assertEnable(
+        status: CLAuthorizationStatus,
+        revokes: Bool,
+        throughSetInterval: Bool = false
+    ) async {
+        let revoked = Counter()
+        let monitor = LocationMonitor(
+            onFix: { _, _ in },
+            onRevoke: { revoked.increment() },
+            authorizationStatus: { status },
+            requestPermission: { false }
+        )
+        let granted = throughSetInterval
+            ? await monitor.setInterval(60)
+            : await monitor.enable()
+        XCTAssertFalse(granted)
+        XCTAssertEqual(revoked.value, revokes ? 1 : 0, "status \(status.rawValue)")
+        monitor.cancel()
+    }
+
+    // A tick that is not denied must leave the saved fix alone. With the
+    // status faked as undecided the acquirer reads no fix and shows no prompt
+    func testMonitorTickDoesNotRevokeWhenNotDetermined() async {
+        let revoked = Counter()
+        let fixes = Counter()
+        let monitor = LocationMonitor(
+            onFix: { _, _ in fixes.increment() },
+            onRevoke: { revoked.increment() },
+            authorizationStatus: { .notDetermined }
+        )
+        await monitor.tick()
+        XCTAssertEqual(revoked.value, 0)
+        XCTAssertEqual(fixes.value, 0, "the test process has no location permission, so no fix")
+        monitor.cancel()
+    }
+
+    // The registered monitor's revocation reaches the core and deletes the
+    // saved fix
+    func testRegisteredMonitorTickDeletesTheSavedFixWhenDenied() async throws {
+        registerLocationSupport(status: .denied)
+        try await initialize()
+        Self.writeSavedFix()
+        let source = try XCTUnwrap(Instances.shared.locationSource())
+        let monitor = try XCTUnwrap(source as? LocationMonitor)
+
+        await monitor.tick()
+
+        XCTAssertFalse(Self.hasSavedFix())
     }
 
     func testClampIntervalKeepsTheMinimum() {
