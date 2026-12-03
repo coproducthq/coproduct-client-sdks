@@ -32,7 +32,7 @@ jobs:
         run: |
           BASE_SHA=$(scripts/release/pr-base.sh)
           changed=$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)
-          watched=$(jq -r '.packages | to_entries[] | .key as $p | (if .value["release-type"] == "dart" then $p + "/pubspec.yaml" else $p + "/package.json" end), (.value["extra-files"][]? | $p + "/" + (if type == "string" then . else .path end))' .github/release-please-config.json)
+          watched=$(jq -r '.packages | to_entries[] | .key as $p | (if .value["release-type"] == "dart" then $p + "/pubspec.yaml" elif .value["release-type"] == "simple" then $p + "/version.txt" else $p + "/package.json" end), (.value["extra-files"][]? | $p + "/" + (if type == "string" then . else .path end))' .github/release-please-config.json)
           watched=$(printf '%s\n%s\n%s\n' .github/release-please-config.json .github/.release-please-manifest.json "$watched")
           rn=false; fl=false; cfg=false
           if printf '%s\n' "$changed" | grep -qE '^(sdks/react-native/|scripts/release/react-native/)'; then rn=true; fi
@@ -266,6 +266,11 @@ jobs:
             echo "::error title=iOS release script tests failed::$failed"
             exit 1
           fi
+      # The first iOS release PR carries a hand-written 1.0.0 changelog entry,
+      # because release-please skips the iOS changelog
+      - name: Check the iOS 1.0.0 changelog entry
+        shell: bash
+        run: scripts/release/ci-report.sh "iOS changelog" -- scripts/release/ios/changelog-check.sh
       - name: Build the simulator xcframework
         if: needs.select.outputs.ios_sdk == 'true'
         shell: bash

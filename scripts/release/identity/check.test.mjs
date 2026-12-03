@@ -195,3 +195,38 @@ test('tolerates a base that has no manifest yet', () => {
   const base = git(root, 'rev-parse', 'HEAD');
   assert.deepEqual(problems(root, { base, branch: 'chore/release-bootstrap' }), []);
 });
+
+const IOS = 'sdks/ios';
+const IOS_CONFIG = {
+  'release-type': 'simple',
+  component: 'ios',
+  'skip-changelog': true,
+  'extra-files': [{ type: 'generic', path: 'Sources/Coproduct/SDKVersion.swift' }],
+};
+
+function iosFixture({ version = '1.0.0', versionTxt = `${version}\n` } = {}) {
+  const { root, write } = fixture();
+  write(CONFIG, JSON.stringify({ packages: { [RN]: RN_CONFIG, [IOS]: IOS_CONFIG } }));
+  write(MANIFEST, JSON.stringify({ [RN]: '1.0.2', [IOS]: version }));
+  if (versionTxt !== null) write(`${IOS}/version.txt`, versionTxt);
+  write(
+    `${IOS}/Sources/Coproduct/SDKVersion.swift`,
+    `let coproductSDKVersion = "${version}" // x-release-please-version\n`
+  );
+  return { root, write };
+}
+
+test('simple package version.txt must match the manifest', () => {
+  assert.deepEqual(checkIdentity({ root: iosFixture().root, only: 'ios' }), {
+    checked: [{ sdk: 'ios', version: '1.0.0' }],
+    problems: [],
+  });
+  const [problem] = problems(iosFixture({ versionTxt: '0.9.0\n' }).root, { only: 'ios' });
+  assert.match(problem, /sdks\/ios\/version\.txt has 0\.9\.0, but the manifest has 1\.0\.0/);
+  assert.match(problem, /Never edit version lines by hand/);
+});
+
+test('simple package without version.txt names the missing file', () => {
+  const [problem] = problems(iosFixture({ versionTxt: null }).root, { only: 'ios' });
+  assert.match(problem, /sdks\/ios\/version\.txt has no version, but the manifest has 1\.0\.0/);
+});

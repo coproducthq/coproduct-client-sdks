@@ -70,6 +70,13 @@ export function checkIdentity({ root, only, base, branch }) {
         problems.push(`${sdk}: ${path}/pubspec.yaml has ${actual ?? 'no version'}, but the manifest has ${version}. Set it back to ${version}. ${NEVER_EDIT}`);
       }
     }
+    if (pkg['release-type'] === 'simple') {
+      const file = join(path, 'version.txt');
+      const actual = existsSync(join(root, file)) ? read(file).trim() || undefined : undefined;
+      if (actual !== version) {
+        problems.push(`${sdk}: ${file} has ${actual ?? 'no version'}, but the manifest has ${version}. Set it back to ${version}. ${NEVER_EDIT}`);
+      }
+    }
     for (const extra of pkg['extra-files'] ?? []) {
       const file = join(path, typeof extra === 'string' ? extra : extra.path);
       if (!existsSync(join(root, file))) {

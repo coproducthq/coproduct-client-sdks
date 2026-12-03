@@ -1,4 +1,11 @@
-## Unreleased
+## 1.0.0 - 2026-12-03
+
+The first public release of the Coproduct iOS SDK, installed with Swift Package
+Manager from https://github.com/coproducthq/coproduct-ios-sdk. It evaluates
+feature flags on the device, renders the onboarding flows and paywalls you
+author in Coproduct, and targets users by attribute, segment, and percentage
+rollout. The changes below are the ones made since the SDK's pre-release
+builds.
 
 The saved location is no longer used after a user turns location off for the
 app. At launch, the SDK restores it only when location support is registered
@@ -43,5 +50,5 @@ processing an update, intermediate transitions may be coalesced to the latest
 state. A single-flag observation reports the caller's default for a key that has
 no usable value. A multi-key observation (`observe(keys:)`) has no defaults and
 leaves such a key out of its dictionary until a value arrives. Cancel an
-observation by releasing the `FlagObservation` returned at registration; its
+observation by releasing the `FlagObservation` returned at registration. Its
 deinitializer ends the underlying subscription.

@@ -12,7 +12,7 @@
    claude mcp add --transport http coproduct https://mcp.coproduct.app/mcp
    ```
 3. **Prompt** your agent: `Integrate the Coproduct iOS SDK`
-   - Generates your project key and wires the SDK into your app as a local Swift package, since it is not yet on a package registry.
+   - Generates your project key and adds the SDK to your app with Swift Package Manager.
 4. **Prompt** your agent: `Create a new onboarding with 5 steps`
 5. **Prompt** your agent: `Rebuild and open the app`
 
@@ -112,26 +112,34 @@ The key still ships inside your built app, like any value the app reads at runti
 ### **Prompting your agent**
 
 ```prompt
-Add the Coproduct iOS SDK to this app as a local Swift package, following
-sdks/ios/BUILDING.md in the coproduct-client-sdks repository to build
-CoproductFFI.xcframework from source, then add the Coproduct product to the
-app target.
+Add the Coproduct iOS SDK to this app with Swift Package Manager from
+https://github.com/coproducthq/coproduct-ios-sdk, and add the Coproduct
+product to the app target.
 ```
 
 ### **Manual reference**
 
-The SDK is not yet on a package registry. Build `CoproductFFI.xcframework` from source per `sdks/ios/BUILDING.md`, then add the `sdks/ios` directory as a local package:
+The SDK installs with Swift Package Manager from https://github.com/coproducthq/coproduct-ios-sdk. The package ships its native core as a prebuilt binary, so building your app needs only Xcode.
 
-In Xcode, choose **File > Add Package Dependencies**, choose **Add Local...**, and select the `sdks/ios` directory. Add the `Coproduct` library to your app target.
+In Xcode:
 
-In a `Package.swift`, add it as a local package and depend on the product:
+1. Choose **File > Add Package Dependencies…**.
+2. Paste `https://github.com/coproducthq/coproduct-ios-sdk` into the search field.
+3. Keep the **Up to Next Major Version** dependency rule, and click **Add Package**.
+4. Add the `Coproduct` product to your app target. If you target users by GPS location, add the `CoproductLocation` product too.
 
+In a `Package.swift`, add the package to your dependencies:
+
+<!-- x-release-please-start-version -->
 ```swift
-.package(path: "../path/to/sdks/ios")
+.package(url: "https://github.com/coproducthq/coproduct-ios-sdk", from: "0.0.0"),
 ```
+<!-- x-release-please-end -->
+
+Then add the product to your target's dependencies:
 
 ```swift
-.product(name: "Coproduct", package: "ios")
+.product(name: "Coproduct", package: "coproduct-ios-sdk"),
 ```
 
 Import it where you read flags:
@@ -140,7 +148,24 @@ Import it where you read flags:
 import Coproduct
 ```
 
-Once the SDK is published, installing it with a package URL and version replaces this local reference.
+#### **Optional location support**
+
+GPS geo-fencing lives in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use it, add the product next to `Coproduct`:
+
+```swift
+.product(name: "CoproductLocation", package: "coproduct-ios-sdk"),
+```
+
+Then import it and call `Coproduct.registerLocationSupport()` once at launch, before `initialize`:
+
+```swift
+import Coproduct
+import CoproductLocation
+
+Coproduct.registerLocationSupport()
+```
+
+[Segmentation by GPS location](#segmentation-by-gps-location-geo-fencing) covers the rest of the setup, including the `Info.plist` entry the permission prompt needs.
 
 ## **Basic integration**
 
@@ -743,7 +768,7 @@ Target a flag or segment by a **geo-fence**: a center latitude/longitude and a r
 
 **Author the fence in the dashboard.** Create or edit a segment, add a **Location (GPS)** condition with the **within radius of** operator, and enter the center and radius. Point your flag's targeting rule at that segment. The SDK's only job is to supply the device's position as the `device_location` attribute.
 
-**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`, the same way you added `Coproduct` (for a `Package.swift`, `.product(name: "CoproductLocation", package: "ios")`), and import it where you use location:
+**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`, the same way you added `Coproduct` (for a `Package.swift`, `.product(name: "CoproductLocation", package: "coproduct-ios-sdk")`), and import it where you use location:
 
 ```swift
 import Coproduct
