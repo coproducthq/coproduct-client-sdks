@@ -758,7 +758,9 @@ Coproduct.registerLocationSupport()
 
 An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, so an app that calls them can skip it. Without registration, an onboarding location step answers "denied" and the SDK logs the product and the lines to add.
 
-The SDK never touches location at `initialize`: nothing is read and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
+The SDK reads no location at `initialize`, and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
+
+The SDK saves the last location it read and restores it at launch, so a geo-fence evaluates before a fresh fix arrives. Call `registerLocationSupport()` before `initialize` so the saved location is restored. When a user turns location off for your app, the SDK stops using their saved location, so they stop matching location-based rules.
 
 ```swift
 // Request permission and start supplying device_location.

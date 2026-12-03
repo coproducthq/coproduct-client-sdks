@@ -53,12 +53,14 @@ final class LocationRegistryTests: XCTestCase {
         }
     }
 
-    // A makeSource stub that keeps every source it builds and the onFix it
-    // was handed, so a test can count builds and drive a fix by hand
+    // A makeSource stub that keeps every source it builds and the callbacks it
+    // was handed, so a test can count builds and drive a fix or a revocation
+    // by hand
     private final class SourceFactory: @unchecked Sendable {
         private let lock = NSLock()
         private var _sources: [FakeLocationSource] = []
         private var _onFix: (@Sendable (Double, Double) -> Void)?
+        private var _onRevoke: (@Sendable () -> Void)?
 
         var sources: [FakeLocationSource] {
             lock.lock()
@@ -72,11 +74,21 @@ final class LocationRegistryTests: XCTestCase {
             return _onFix
         }
 
-        func make(_ onFix: @escaping @Sendable (Double, Double) -> Void) -> any LocationSource {
+        var onRevoke: (@Sendable () -> Void)? {
+            lock.lock()
+            defer { lock.unlock() }
+            return _onRevoke
+        }
+
+        func make(
+            _ onFix: @escaping @Sendable (Double, Double) -> Void,
+            _ onRevoke: @escaping @Sendable () -> Void
+        ) -> any LocationSource {
             let source = FakeLocationSource()
             lock.lock()
             _sources.append(source)
             _onFix = onFix
+            _onRevoke = onRevoke
             lock.unlock()
             return source
         }
@@ -140,11 +152,22 @@ final class LocationRegistryTests: XCTestCase {
         try await Coproduct.initialize(sdkKey: Self.validKey, config: config)
     }
 
-    private func register(_ factory: SourceFactory, permission: String = "granted") {
+    // `permitsSavedLocation` stands in for the location product's permission
+    // check, so no test here reads real authorization status
+    private func register(
+        _ factory: SourceFactory,
+        permission: String = "granted",
+        permitsSavedLocation: Bool = true
+    ) {
         LocationRegistry.register(
-            makeSource: { onFix in factory.make(onFix) },
-            requestPermission: { permission }
+            makeSource: { onFix, onRevoke in factory.make(onFix, onRevoke) },
+            requestPermission: { permission },
+            permitsSavedLocation: { permitsSavedLocation }
         )
+    }
+
+    private func hasSavedFix() -> Bool {
+        !LocationStore().locationAttributes().isEmpty
     }
 
     private func waitForFlag(_ key: String) async throws -> Bool {
@@ -231,18 +254,67 @@ final class LocationRegistryTests: XCTestCase {
         XCTAssertFalse(factory.sources[1].cancelled)
     }
 
-    func testInitializeRestoresTheSavedDeviceLocation() async throws {
+    func testInitializeRestoresTheSavedDeviceLocationWhenPermissionAllowsIt() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        register(SourceFactory(), permitsSavedLocation: true)
+
+        try await initialize(transport: GeoTransport())
+
+        let matched = try await waitForFlag("near-saved")
+        XCTAssertTrue(matched, "the saved fix seeds device_location at launch")
+        XCTAssertFalse(Coproduct.getBool("near-fix", default: false))
+        XCTAssertTrue(hasSavedFix())
+    }
+
+    func testInitializeDeletesTheSavedDeviceLocationWhenPermissionIsRevoked() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        register(SourceFactory(), permitsSavedLocation: false)
+
+        try await initialize(transport: GeoTransport())
+
+        XCTAssertFalse(hasSavedFix(), "a revoked permission deletes the saved fix")
+        let matched = try await waitForFlag("near-saved")
+        XCTAssertFalse(matched, "a revoked permission does not restore the saved fix")
+    }
+
+    func testInitializeKeepsButDoesNotRestoreTheSavedDeviceLocationWithoutLocationSupport() async throws {
         LocationStore().write(lat: 3.5, lng: 4.5)
         XCTAssertFalse(LocationRegistry.isRegistered)
 
         try await initialize(transport: GeoTransport())
 
         let matched = try await waitForFlag("near-saved")
-        XCTAssertTrue(
-            matched,
-            "the saved fix seeds device_location at launch without location support"
+        XCTAssertFalse(matched, "without location support the saved fix is not restored")
+        XCTAssertEqual(
+            LocationStore().locationAttributes(),
+            ["device_location": .numberList([3.5, 4.5])],
+            "without location support the saved fix stays on disk"
         )
-        XCTAssertFalse(Coproduct.getBool("near-fix", default: false))
+    }
+
+    func testTheLastRegisteredPermissionCheckWins() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        register(SourceFactory(), permitsSavedLocation: true)
+        register(SourceFactory(), permitsSavedLocation: false)
+
+        try await initialize(transport: GeoTransport())
+
+        XCTAssertFalse(hasSavedFix())
+    }
+
+    func testOnRevokeDeletesTheSavedDeviceLocation() async throws {
+        let factory = SourceFactory()
+        register(factory)
+        try await initialize(transport: GeoTransport())
+        _ = try XCTUnwrap(Instances.shared.locationSource())
+        let onFix = try XCTUnwrap(factory.onFix)
+        onFix(1.5, 2.5)
+        XCTAssertTrue(hasSavedFix())
+
+        let onRevoke = try XCTUnwrap(factory.onRevoke)
+        onRevoke()
+
+        XCTAssertFalse(hasSavedFix(), "a revocation while running deletes the saved fix")
     }
 
     func testOnFixPublishesDeviceLocationAndPersistsIt() async throws {

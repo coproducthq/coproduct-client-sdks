@@ -108,7 +108,9 @@ private func acquireLocationOnce() async -> (Double, Double)? {
 /// rescheduling dispatch-source timer plus app-state observers) but foreground-
 /// ONLY: the loop pauses when the app backgrounds and resumes, with a fresh fix,
 /// when it returns. Each tick reads one fix and hands it to `onFix`, which
-/// publishes `device_location` so a geo-fence re-evaluates. The SDK holds no
+/// publishes `device_location` so a geo-fence re-evaluates. A tick that finds
+/// permission denied or restricted reads no fix and calls `onRevoke` instead,
+/// which deletes the saved fix. The SDK holds no
 /// continuous `CLLocationManager` subscription; it reads one fix per tick on the
 /// host's cadence.
 final class LocationMonitor: LocationSource, @unchecked Sendable {
@@ -123,6 +125,8 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
     }
 
     private let onFix: @Sendable (Double, Double) -> Void
+    private let onRevoke: @Sendable () -> Void
+    private let authorizationStatus: @Sendable () -> CLAuthorizationStatus
 
     private var interval: TimeInterval = LocationMonitor.defaultInterval
     private var enabled = false
@@ -135,8 +139,14 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "app.coproduct.location-monitor")
 
-    init(onFix: @escaping @Sendable (Double, Double) -> Void) {
+    init(
+        onFix: @escaping @Sendable (Double, Double) -> Void,
+        onRevoke: @escaping @Sendable () -> Void,
+        authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus = currentLocationAuthorizationStatus
+    ) {
         self.onFix = onFix
+        self.onRevoke = onRevoke
+        self.authorizationStatus = authorizationStatus
     }
 
     /// Request permission and, if granted, turn location on. Returns whether
@@ -239,7 +249,7 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
         lock.unlock()
     }
 
-    private func tick() async {
+    func tick() async {
         lock.lock()
         if stopped || acquiring {
             lock.unlock()
@@ -248,13 +258,17 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
         acquiring = true
         lock.unlock()
 
-        let fix = await acquireLocationOnce()
+        // A user who turns location off while the app runs stops matching from
+        // the next launch, since the saved fix is deleted here
+        let revoked = revokesSavedLocation(authorizationStatus())
+        let fix = revoked ? nil : await acquireLocationOnce()
 
         lock.lock()
         acquiring = false
         let alive = !stopped
         lock.unlock()
 
+        if alive, revoked { onRevoke() }
         if alive, let fix { onFix(fix.0, fix.1) }
         reschedule()
     }

@@ -1,17 +1,29 @@
 import Coproduct
+import CoreLocation
 import Foundation
 
 extension Coproduct {
     /// Turn on location support from the CoproductLocation product. Call it once
-    /// at launch, next to `initialize`. It works before or after `initialize`,
-    /// calling it again is harmless, and it shows no prompt. Without it,
-    /// onboarding location steps answer "denied"
+    /// at launch, before `initialize`, so the last saved location is restored.
+    /// It also works after `initialize`, calling it again is harmless, and it
+    /// shows no prompt. Without it, onboarding location steps answer "denied"
     public static func registerLocationSupport() {
+        registerLocationSupport(authorizationStatus: currentLocationAuthorizationStatus)
+    }
+
+    /// Registration with the status read injectable, so a test can fake each
+    /// status without touching real authorization
+    static func registerLocationSupport(
+        authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus
+    ) {
         // The factory runs while the SDK holds its instance lock, so it only
         // constructs the monitor and never calls back into the SDK
         LocationRegistry.register(
-            makeSource: { LocationMonitor(onFix: $0) },
-            requestPermission: requestLocationAccess
+            makeSource: {
+                LocationMonitor(onFix: $0, onRevoke: $1, authorizationStatus: authorizationStatus)
+            },
+            requestPermission: requestLocationAccess,
+            permitsSavedLocation: savedLocationCheck(authorizationStatus: authorizationStatus)
         )
     }
 

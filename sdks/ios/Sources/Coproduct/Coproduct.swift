@@ -593,11 +593,17 @@ package final class Instances: @unchecked Sendable {
         if let existing = stored.locationSource { return existing }
         // Each fix publishes device_location so a geo-fence re-evaluates through
         // the observer fanout, and persists it for the next launch's seed. A weak
-        // capture keeps the source from retaining a shut-down client
-        let source = makeSource { [weak inner = stored.client] lat, lng in
-            inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
-            LocationStore().write(lat: lat, lng: lng)
-        }
+        // capture keeps the source from retaining a shut-down client. A
+        // revocation deletes the saved fix so the next launch does not restore
+        // it. The live attribute stays until relaunch because the core's
+        // auto-populated layer has no removal path
+        let source = makeSource(
+            { [weak inner = stored.client] lat, lng in
+                inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
+                LocationStore().write(lat: lat, lng: lng)
+            },
+            { LocationStore().clear() }
+        )
         _defaultInstance?.locationSource = source
         return source
     }
@@ -805,9 +811,19 @@ package final class Instances: @unchecked Sendable {
         }
         // Seed device_location from the last stored fix so a geo-fence can evaluate
         // from the last known position at launch. Live acquisition starts only when
-        // the host enables location, never here, so no permission prompt appears
-        for (key, value) in LocationStore().locationAttributes() {
-            autoAttributes[key] = value
+        // the host enables location, never here, so no permission prompt appears.
+        // Without registered location support the permission can't be checked,
+        // so the fix is neither restored nor deleted. A denied or restricted
+        // permission deletes it so a user who turned location off stops matching
+        if let permitsSavedLocation = LocationRegistry.registeredSavedLocationCheck() {
+            let store = LocationStore()
+            if permitsSavedLocation() {
+                for (key, value) in store.locationAttributes() {
+                    autoAttributes[key] = value
+                }
+            } else {
+                store.clear()
+            }
         }
         await client.setAutoPopulatedNow(attributes: autoAttributes)
 
