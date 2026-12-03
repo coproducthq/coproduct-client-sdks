@@ -374,18 +374,19 @@ jobs:
           # A cold simulator on a hosted runner starts slower than a warm one
           # on a developer machine
           COPRODUCT_IOS_LAUNCH_TIMEOUT: 180
-          # This job's own log directory, uploaded when the job fails
+          # Holds only the copy of this step's console output the tee below
+          # saves, which is uploaded when the job fails
           COPRODUCT_IOS_LOG_DIR: ${{ runner.temp }}/ios-logs
         shell: bash
         run: |
           trap 'echo "step time: ${SECONDS}s"' EXIT
           mkdir -p "$COPRODUCT_IOS_LOG_DIR"
           scripts/release/ios/release.sh "$RUNNER_TEMP/ios-release" 2>&1 | tee "$COPRODUCT_IOS_LOG_DIR/release.log"
-      - name: Upload the build logs
+      - name: Upload the release.sh output
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-release-archive-logs-attempt-${{ github.run_attempt }}
+          name: ios-release-archive-output-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ios-logs
           retention-days: 14
           if-no-files-found: warn
