@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Rebuild the committed CoproductFFI.xcframework from the current Rust FFI
 # surface. Run this whenever the UniFFI-exposed surface changes, then commit the
-# regenerated bindings and xcframework. The companion ios-spm-binary.sh only
-# archives the framework this script produces.
+# regenerated bindings and xcframework.
 #
 # Steps: build the static library for the three iOS triples, build the host
 # library the binding generator reads, regenerate the Swift bindings and the C

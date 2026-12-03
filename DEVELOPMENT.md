@@ -94,8 +94,7 @@ and behavior through a driven Flutter hot restart are not covered end to end.
 The iOS scripts depend on these packaging scripts that can also be run on their own:
 
 - `./scripts/package/ios-build-xcframework.sh` — builds `CoproductFFI.xcframework` from Rust source: the three iOS triples, regenerated Swift bindings and C header, a lipo of the two simulator slices, then `xcodebuild -create-xcframework`. Run it whenever the Rust FFI surface changes so any SwiftPM consumer links against an xcframework that matches the live symbols. `source-linked-ios-demo.sh` runs it automatically.
-- `./scripts/package/ios-spm-binary.sh` — archives the existing `CoproductFFI.xcframework` into a SwiftPM zip plus checksum under `build/ios-spm/`. It does not build the xcframework, so build it first.
-- `./scripts/package/ios-spm-fixture.sh` — packages the full SwiftPM fixture (zip + checksum) that the iOS consumer-test consumes via `file:`. Invokes the binary script internally.
+- `./scripts/package/ios-spm-fixture.sh` — builds the release xcframework from source with `ios-release-xcframework.sh`, stages the mirror tree with `scripts/release/ios/stage-mirror.sh`, and copies its local form (the mirror plus the xcframework, with a path-based binary target) to `build/ios-spm/`, which the iOS consumer test consumes via `file:`.
 
 ## Building your own app against the Flutter SDK
 

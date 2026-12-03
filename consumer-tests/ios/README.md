@@ -12,11 +12,12 @@ From `coproduct-client-sdks/`:
 ./scripts/package/ios-spm-fixture.sh
 ```
 
-This calls `scripts/package/ios-spm-binary.sh` to produce the binary artifact, then assembles a self-contained Swift Package at `build/ios-spm/` containing:
+This builds the release `coproduct_ffi_uniffiFFI.xcframework` from Rust source with `scripts/package/ios-release-xcframework.sh`, stages the mirror tree with `scripts/release/ios/stage-mirror.sh`, and copies the staged local package to `build/ios-spm/`. It holds:
 
-- `Package.swift` — the manifest declaring the `Coproduct` library, a binary target backed by the local xcframework zip, and a source target backed by the vendored wrapper
-- `CoproductFFI.xcframework.zip` and `.checksum` — the binary artifact (the zip is what gets uploaded as a GitHub release asset; the checksum is what a future remote `Package.swift` will reference)
-- `Sources/Coproduct/` — vendored snapshot of `sdks/ios/Sources/Coproduct/` (the Swift wrapper plus the UniFFI-generated bindings)
+- `Package.swift` — the same manifest the mirror ships, declaring the `Coproduct` and `CoproductLocation` libraries, except that the binary target points at the xcframework on disk instead of the release download
+- `coproduct_ffi_uniffiFFI.xcframework` — the dynamic framework a release zips and uploads as its asset
+- `Sources/Coproduct/`, `Sources/CoproductLocation/` — snapshots of the Swift wrapper targets in `sdks/ios/Sources/`
+- `Sources/CoproductFFI/` — the UniFFI-generated bindings from the same build as the framework, in a target that is not a product
 
 The fixture is regenerated each time the script runs. `build/` is gitignored.
 
