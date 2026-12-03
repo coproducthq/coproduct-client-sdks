@@ -126,7 +126,7 @@ In Xcode:
 1. Choose **File > Add Package Dependencies…**.
 2. Paste `https://github.com/coproducthq/coproduct-ios-sdk` into the search field.
 3. Keep the **Up to Next Major Version** dependency rule, and click **Add Package**.
-4. In the product list, add `Coproduct` to your app target. Set `CoproductLocation` to your app target only if you target users by GPS location, and leave it at **None** otherwise.
+4. In the product list, set `Coproduct` to your app target. Set `CoproductLocation` to your app target only if you use GPS geo-fencing, and leave it at **None** otherwise.
 
 In a `Package.swift`, add the package to your dependencies:
 
@@ -156,13 +156,20 @@ GPS geo-fencing lives in the separate `CoproductLocation` product, so an app tha
 .product(name: "CoproductLocation", package: "coproduct-ios-sdk"),
 ```
 
-Then import it and call `Coproduct.registerLocationSupport()` once at launch, before `initialize`:
+Then import it and call `Coproduct.registerLocationSupport()` once at launch, before `initialize`. In a SwiftUI app, your `App`'s `init()` is a good place:
 
 ```swift
 import Coproduct
 import CoproductLocation
+import SwiftUI
 
-Coproduct.registerLocationSupport()
+@main
+struct MyApp: App {
+    init() {
+        Coproduct.registerLocationSupport()
+    }
+    // ...
+}
 ```
 
 [Segmentation by GPS location](#segmentation-by-gps-location-geo-fencing) covers the rest of the setup, including the `Info.plist` entry the permission prompt needs.
@@ -775,17 +782,17 @@ import Coproduct
 import CoproductLocation
 ```
 
-Call `registerLocationSupport()` once at launch, before `initialize`. It shows no prompt and reads nothing, and calling it again is harmless:
+Call `registerLocationSupport()` once at launch, before `initialize`. It shows no prompt and reads no location, and calling it again is harmless:
 
 ```swift
 Coproduct.registerLocationSupport()
 ```
 
-An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, but they run after `initialize`, so call `registerLocationSupport()` before `initialize` too if you want the saved location restored at launch. Without registration, an onboarding location step answers "denied" and the SDK logs the product and the lines to add.
+An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, but they run after `initialize`, so call `registerLocationSupport()` before `initialize` too if you want the saved location restored at launch. Without registration, an onboarding location step answers "denied" and the SDK logs a message naming the product and the call to add.
 
 The SDK takes no GPS reading at `initialize`, and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
 
-The SDK saves the last location it read and restores it at launch, so a geo-fence evaluates before a fresh fix arrives. Call `registerLocationSupport()` before `initialize` so the saved location is restored. When a user turns location off for your app, the SDK stops using their saved location, so they stop matching location-based rules. If they turn it off while your app is running, location targeting stops from the next launch.
+The SDK saves the last location it read and, when support is registered before `initialize`, restores it at launch, so a geo-fence evaluates before a fresh fix arrives. When a user turns location off for your app, the SDK stops using their saved location, so they stop matching location-based rules. If they turn it off while your app is running, location targeting stops from the next launch.
 
 ```swift
 // Request permission and start supplying device_location.
