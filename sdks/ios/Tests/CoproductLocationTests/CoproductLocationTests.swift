@@ -89,9 +89,9 @@ final class CoproductLocationTests: XCTestCase {
         Coproduct.registerLocationSupport()
         Coproduct.registerLocationSupport()
         try await initialize()
-        Coproduct.registerLocationSupport()
         let first = try XCTUnwrap(Instances.shared.locationSource())
         XCTAssertTrue(first is LocationMonitor)
+        Coproduct.registerLocationSupport()
         let second = try XCTUnwrap(Instances.shared.locationSource())
         XCTAssertTrue(first === second, "registering again keeps the built source")
     }
@@ -108,6 +108,29 @@ final class CoproductLocationTests: XCTestCase {
         let second = try XCTUnwrap(Instances.shared.locationSource())
         XCTAssertTrue(second is LocationMonitor)
         XCTAssertFalse(first === second, "the new instance builds a fresh monitor")
+    }
+
+    // refreshLocation is a no-op until location is enabled, so it registers
+    // without a prompt. enableLocation and setLocationUpdateInterval can't be
+    // driven after initialize here because both request permission
+    func testLocationAPIsRegisterLocationSupportThemselves() async throws {
+        try await initialize()
+        XCTAssertFalse(LocationRegistry.isRegistered)
+
+        await Coproduct.refreshLocation()
+
+        XCTAssertTrue(LocationRegistry.isRegistered)
+        XCTAssertTrue(Instances.shared.locationSource() is LocationMonitor)
+    }
+
+    func testEnableLocationRegistersLocationSupportBeforeInitialize() async throws {
+        _ = await Coproduct.enableLocation()
+        XCTAssertTrue(LocationRegistry.isRegistered)
+    }
+
+    func testSetLocationUpdateIntervalRegistersLocationSupportBeforeInitialize() async throws {
+        _ = await Coproduct.setLocationUpdateInterval(60)
+        XCTAssertTrue(LocationRegistry.isRegistered)
     }
 
     func testClampIntervalKeepsTheMinimum() {
