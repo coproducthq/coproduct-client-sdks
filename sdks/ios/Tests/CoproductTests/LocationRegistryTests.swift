@@ -174,18 +174,10 @@ final class LocationRegistryTests: XCTestCase {
         permission: String = "granted",
         permitsSavedLocation: Bool = true
     ) {
-        register(factory, permission: permission, check: { permitsSavedLocation })
-    }
-
-    private func register(
-        _ factory: SourceFactory,
-        permission: String = "granted",
-        check: @escaping @Sendable () -> Bool
-    ) {
         LocationRegistry.register(
             makeSource: { onFix, onRevoke in factory.make(onFix, onRevoke) },
             requestPermission: { permission },
-            permitsSavedLocation: check
+            permitsSavedLocation: { permitsSavedLocation }
         )
     }
 
@@ -324,34 +316,93 @@ final class LocationRegistryTests: XCTestCase {
         )
     }
 
-    // The permission check runs while the first snapshot loads, so a slow
-    // status read and a slow network cost about the longer of the two rather
-    // than their sum
-    func testThePermissionCheckOverlapsTheFirstSnapshotLoad() async throws {
+    private final class Box<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value: Value
+
+        init(_ value: Value) {
+            _value = value
+        }
+
+        var value: Value {
+            get {
+                lock.lock()
+                defer { lock.unlock() }
+                return _value
+            }
+            set {
+                lock.lock()
+                _value = newValue
+                lock.unlock()
+            }
+        }
+    }
+
+    // Leaves the geo snapshot in the on-disk cache, so the next initialize
+    // evaluates flags from the moment its instance becomes visible
+    private func seedSnapshotCache() async throws {
+        try await initialize(transport: GeoTransport())
+        let landed = try await waitForFlag("always-on")
+        XCTAssertTrue(landed, "the snapshot landed")
+        await Coproduct.shutdown()
+    }
+
+    // Runs `body` on the initializing thread at the moment the new instance
+    // becomes visible to readers, before initialize returns
+    private func whenInstanceBecomesVisible(_ body: @escaping @Sendable () -> Void) -> NSObjectProtocol {
+        let fired = Box(false)
+        return NotificationCenter.default.addObserver(
+            forName: .coproductDefaultInstanceReady,
+            object: nil,
+            queue: nil
+        ) { _ in
+            guard !fired.value else { return }
+            fired.value = true
+            body()
+        }
+    }
+
+    func testTheSavedFixIsPresentWhenTheInstanceBecomesVisible() async throws {
+        try await seedSnapshotCache()
         LocationStore().write(lat: 3.5, lng: 4.5)
-        register(SourceFactory(), check: {
-            Thread.sleep(forTimeInterval: 2)
-            return true
-        })
-        let config = CoproductConfig(
-            startupTimeout: 5,
-            transport: GeoTransport(delay: 2),
-            secureStore: TestSecureStore()
-        )
+        register(SourceFactory(), permitsSavedLocation: true)
+        let firstRead = Box<Bool?>(nil)
+        let token = whenInstanceBecomesVisible {
+            firstRead.value = Coproduct.getBool("near-saved", default: false)
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
 
-        let start = Date()
-        try await Coproduct.initialize(sdkKey: Self.validKey, config: config)
-        let elapsed = Date().timeIntervalSince(start)
+        try await initialize(transport: GeoTransport(delay: 5))
 
-        XCTAssertGreaterThanOrEqual(elapsed, 1.9, "initialize waits for the check")
-        XCTAssertLessThan(elapsed, 3.4, "the check and the snapshot load overlap")
-        XCTAssertTrue(
-            Coproduct.getBool("always-on", default: false),
-            "the snapshot landed before initialize returned"
+        XCTAssertEqual(
+            firstRead.value,
+            true,
+            "the first read after the instance is visible already sees the saved fix"
         )
-        XCTAssertTrue(
+        XCTAssertTrue(Coproduct.getBool("near-saved", default: false))
+    }
+
+    func testALiveFixDuringInitializeIsNotOverwrittenByTheSavedFix() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        let factory = SourceFactory()
+        register(factory, permitsSavedLocation: true)
+        // The earliest a live fix can arrive is once the instance is visible
+        let token = whenInstanceBecomesVisible {
+            _ = Instances.shared.locationSource()
+            factory.onFix?(1.5, 2.5)
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        try await initialize(transport: GeoTransport())
+
+        let matchedLive = try await waitForFlag("near-fix")
+        XCTAssertTrue(matchedLive, "the live fix is applied")
+        // Give any late restore the chance to land before checking it did not
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(Coproduct.getBool("near-fix", default: false))
+        XCTAssertFalse(
             Coproduct.getBool("near-saved", default: false),
-            "the saved fix is restored before initialize returns"
+            "the saved fix never replaces the live one"
         )
     }
 
