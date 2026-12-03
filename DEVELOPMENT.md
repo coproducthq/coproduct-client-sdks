@@ -1252,7 +1252,7 @@ Swift Package Manager is the exception. It reads only a `Package.swift` at a
 repository's root and only plain version tags, so the iOS SDK is distributed
 from its own repository with plain version tags, such as `1.0.0`. This
 repository still gets an
-`ios-v<version>` tag on the commit the release was built from.
+`ios-v<version>` tag on the commit the release was built from. The iOS section below covers the mirror and its runbook.
 
 #### Who does what
 
@@ -1413,6 +1413,156 @@ Two properties hold in every run. The pipeline builds from exactly one
 identified commit, and the package that is tested is the package that is
 published, by SHA-256.
 
+### iOS
+
+The iOS SDK reaches developers through Swift Package Manager, which reads only a
+`Package.swift` at a repository's root and only plain version tags. The monorepo
+can't serve that, so each release is published to a read-only mirror,
+[`coproducthq/coproduct-ios-sdk`](https://github.com/coproducthq/coproduct-ios-sdk),
+with plain `X.Y.Z` tags. The mirror holds the Swift sources and a `Package.swift`
+whose binary target points at the release asset. It gets one commit per release,
+and each commit carries `Source-Commit` and `Source-Tag` trailers naming the
+monorepo commit and its `ios-vX.Y.Z` tag. The release asset is
+`coproduct_ffi_uniffiFFI.xcframework.zip`, built from Rust and attested, so
+`gh attestation verify <zip> --repo coproducthq/coproduct-client-sdks` checks it.
+The package has two products, `Coproduct` and `CoproductLocation`. Issues and
+pull requests go to this repository, never the mirror. The framework links
+`uniffi`, which is MPL-2.0, and `sdks/ios/NOTICE-MPL-SOURCE.md` says where its
+source is.
+
+Scripts live under `scripts/release/ios/`, and the xcframework is built by
+`scripts/package/ios-release-xcframework.sh`.
+
+#### The pipeline
+
+A release needs a maintainer at one point, merging the release PR,
+`chore(main): release ios X.Y.Z`. That merge is the release decision, and no one
+approves the publish step afterward. release-please then creates the
+`ios-vX.Y.Z` tag and a draft GitHub release, and the tag starts `Publish iOS`.
+Only a run on a tag the release App created, on the release commit, runs in
+release mode. Every other run, including a dispatch by a person, only checks.
+The run title says which it is, and the `mode` job says why.
+
+1. **Build, stage, and gate** runs `release.sh` on a macOS runner with Xcode 26.5
+   and the iOS 26.5 "iPhone 17" simulator. It builds the xcframework from a clean
+   checkout with a fresh target directory and no caches, audits the Rust crate
+   licenses, stages the mirror tree and the release asset, and runs `gates.sh`.
+   The gates build two consumer apps, one with `Coproduct` and one that adds
+   `CoproductLocation`, check the device archives against what App Store Connect
+   checks, show that only `CoproductLocation` links CoreLocation, and launch both
+   apps against a local fixture server until the SDK is ready. Every pull request
+   that changes the pipeline, and the iOS release PR, runs the same script in the
+   `iOS release archive` job.
+2. **Publish to the mirror** unpacks the stage, checks its SHA-256 against the
+   build job's, attests the asset, and runs `publish-mirror.sh` with a token the
+   job mints right then.
+3. **Confirm** has a fresh app resolve the mirror at exactly this version,
+   download the asset from GitHub, build, and reach a ready SDK on a simulator.
+4. **Publish the GitHub release** turns the monorepo's draft release into the
+   published one, titled `ios: vX.Y.Z`.
+5. **Release the docs** dispatches the docs release and waits for it.
+
+`publish-mirror.sh` checks everything that could refuse before its first write.
+It pushes one commit to the mirror's `main`, creates a draft release at that
+commit with the asset, reads the asset back, and only then publishes the draft.
+Publishing the release is what creates the tag, and with immutable releases on,
+GitHub then locks that tag and asset.
+
+The `iOS SDK` job in the PR checks runs the script tests, the simulator unit
+tests through the `Coproduct-Package` scheme, and `privacy-check.sh`, which holds
+the privacy manifests to the facts they declare. `sdk-isolation-check.sh` proves
+an iOS change leaves the React Native and Flutter release setup alone.
+
+#### The mirror checklist
+
+The mirror is already set up. This is what has to hold, for rebuilding it or
+checking it later. A `Publish iOS` run from `main` that only checks runs the
+`mirror-preflight` job, which reads most of these with a read-only token.
+
+- [ ] The release App is installed on the mirror alone, with Contents write and
+      Administration read. The token the publish job mints is scoped to that
+      one repository.
+- [ ] The branch ruleset `Release App only` is active, so only the release App
+      pushes branches.
+- [ ] The tag ruleset `Release App only (tags)` is active, so only the release
+      App creates or changes tags.
+- [ ] Immutable releases is on. `publish-mirror.sh` refuses to write without it.
+- [ ] Issues are off, and the README says where to open them.
+
+In this repository, the tag guard relies on the `release tags` ruleset letting
+only the release App create `*-v*` tags. A release run requires a tag the App
+created, so nobody else can start one by pushing `ios-vX.Y.Z`.
+
+#### When a job fails
+
+Re-run only the failed jobs of the same run. Replace `REPLACE_ME` with the run's
+ID, the number after `/runs/` in its link:
+
+```bash
+RUN_ID=REPLACE_ME
+if [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+  gh run rerun "$RUN_ID" -R coproducthq/coproduct-client-sdks --failed
+else
+  echo "Replace REPLACE_ME with the run ID"; false
+fi
+```
+
+The same action is "Re-run failed jobs" on the run's page. The re-run reuses the
+run's `ios-stage.tar` artifact, so it publishes the bytes the build job tested.
+Never start a fresh dispatch for a release that is partly published. A fresh
+build rebuilds the xcframework, the rebuilt zip has a different checksum, and
+`publish-mirror.sh` then stops with exit 3 if the mirror already holds the
+version. Use a fresh run only for a version the mirror does not have at all.
+
+The publish step tries `publish-mirror.sh` up to three times for a failure that
+may be transient, and a re-run of the job after a partial failure finishes the
+same release or stops without moving a tag.
+
+#### Bad versions, and what each exit means
+
+**Never move or delete a mirror tag, and never delete a published mirror
+release.** Developers' `Package.resolved` files pin a version by its commit, and
+immutable releases refuse the change anyway. A bad version is fixed by shipping a
+patch. The next `fix:` PR that changes a file under `sdks/ios` releases the next
+patch.
+
+When a gate was wrong and its fix landed after the tag, release the next version
+instead. Re-runs and fresh runs both build the tagged commit with that commit's
+tooling, so no run of the old tag picks up the fix.
+
+`publish-mirror.sh` exits with one of these codes, and the publish job prints the
+reason:
+
+| Exit | Meaning | What to do |
+|---|---|---|
+| 0 | Published, or the mirror already holds this version with exactly this asset | Nothing. A re-run of a finished release prints `already-published` and carries on to the confirm job |
+| 3 | The mirror holds this version with a different asset, more than one published release of it, or a tag of this version with no published release | Don't retry, and don't touch the tag. Find out where the release or tag came from. Either way the version is spent, so fix the cause and ship the next patch |
+| 4 | The stage is not this version: the zip's checksum, `Package.swift`, or a framework's `CFBundleShortVersionString` disagrees with the tag | Nothing was written. The tag, `SDKVersion.swift`, and the built version must agree. Fix the cause on `main` and release the next patch, since the tag can't move |
+| 5 | Immutable releases is off on the mirror, or the token can't read the setting | Nothing was written. Turn the setting on in the mirror's settings, check the App has Administration read, and re-run the failed jobs |
+| anything else | A step failed, and a retry may succeed | Re-run the failed jobs. The log names the step |
+
+Partial states, and what finishes them:
+
+- **A mirror commit is pushed but no release exists.** The commit stays on the
+  mirror's `main`, and that is safe. A re-run sees that `main`
+  already holds the same tree and goes on to create the release.
+- **A draft release is left behind.** A re-run deletes
+  the leftover draft for this version and creates a fresh one before it uploads
+  the asset again.
+- **The release is published and confirm failed.** The mirror release is
+  immutable and stays. The monorepo's release stays a draft, because it is
+  published only after confirm succeeds. Re-run the failed jobs, which skips the
+  publish and tries the confirm again. If confirm fails every time, the published
+  version is bad, so ship a patch and don't touch the release.
+- **The publish job failed and nothing reached the mirror.** The summary job marks
+  the monorepo's draft release `(not published)`, after three lookups that agree
+  the mirror has no release of that version. Re-running the failed jobs clears
+  the mark when the release finishes.
+
+To check the mirror by hand, `gh release view X.Y.Z -R coproducthq/coproduct-ios-sdk`
+lists the published release and its asset, and `gh api repos/coproducthq/coproduct-ios-sdk/rulesets`
+lists the rulesets.
+
 ## Recovering local disk space
 
 Every gitignored directory is a regenerable cache or build output. None of these contain durable work.
@@ -1429,7 +1579,7 @@ Every gitignored directory is a regenerable cache or build output. None of these
 | `sdks/react-native/coproduct/ios/CoproductFFI.xcframework/` (Rust to RN iOS binary) | `scripts/package/rn-build-native.sh ios` | ~1-2 min |
 | `sdks/react-native/coproduct/android/src/main/jniLibs/` (Rust to RN Android binaries) | `scripts/package/rn-build-native.sh android` | ~2-4 min |
 | `sdks/android/src/main/jniLibs/` (Rust to native Android binaries) | `scripts/package/android-build-jnilibs.sh` | ~2-4 min |
-| `build/ios-spm/` (SwiftPM fixture build output) | `scripts/package/ios-spm-fixture.sh` | ~30s |
+| `build/ios-spm/` (SwiftPM fixture build output) | `scripts/package/ios-spm-fixture.sh`, which needs Xcode 26.5 and runs a full release build | a full release build, not seconds |
 
 Worst-case full-cold rebuild after deleting all 25+ GB is roughly 15-25 minutes assuming dependency downloads succeed.
 

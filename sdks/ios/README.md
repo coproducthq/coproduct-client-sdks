@@ -283,6 +283,7 @@ The WebView renders platform-authored UI, but all device capabilities and native
 Authored screens can prompt the user for native OS permissions (e.g. a push notification opt-in screen, camera upload screen, or location permissions):
 
 * Built-in capability: When a user taps a CTA configured to request a permission, the runtime translates it to an OS request. Under the hood, Coproduct maps standard permissions (notifications, camera, photos, location, microphone) directly to native platform permission dialogs.
+* Location needs the `CoproductLocation` product. Without it, a location step answers "denied" and the SDK's log names the line to add. See [Segmentation by GPS location](#segmentation-by-gps-location-geo-fencing) for the setup.
 * Custom handling: Supply `onRequestPermission: (String) async -> Void`, which is called when a screen asks for a permission, to keep your app's own permission state in step.
 * Conditional branching: Subsequent screens or transitions can branch on the result of the SDK's built-in permission request, granted or denied.
 
@@ -742,7 +743,22 @@ Target a flag or segment by a **geo-fence**: a center latitude/longitude and a r
 
 **Author the fence in the dashboard.** Create or edit a segment, add a **Location (GPS)** condition with the **within radius of** operator, and enter the center and radius. Point your flag's targeting rule at that segment. The SDK's only job is to supply the device's position as the `device_location` attribute.
 
-**Location is opt-in.** The SDK never touches location at `initialize`: nothing is read and no permission prompt appears until you call `enableLocation()`.
+**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`, the same way you added `Coproduct` (for a `Package.swift`, `.product(name: "CoproductLocation", package: "ios")`), and import it where you use location:
+
+```swift
+import Coproduct
+import CoproductLocation
+```
+
+Call `registerLocationSupport()` once at launch, next to `initialize`. It shows no prompt and reads nothing, and calling it again is harmless:
+
+```swift
+Coproduct.registerLocationSupport()
+```
+
+An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, so an app that calls them can skip it. Without registration, an onboarding location step answers "denied" and the SDK logs the product and the lines to add.
+
+The SDK never touches location at `initialize`: nothing is read and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
 
 ```swift
 // Request permission and start supplying device_location.
@@ -757,8 +773,22 @@ await Coproduct.setLocationUpdateInterval(120)
 await Coproduct.refreshLocation()
 ```
 
-**When the permission popup appears:** the first time you call `enableLocation()` (or `setLocationUpdateInterval()`), never at startup, and only once. `enableLocation()` calls `requestWhenInUseAuthorization()`. You must add `NSLocationWhenInUseUsageDescription` to your `Info.plist`, or iOS suppresses the prompt and permission is denied.
+**When the permission popup appears:** the first time you call `enableLocation()` (or `setLocationUpdateInterval()`), never at startup, and only once. `enableLocation()` calls `requestWhenInUseAuthorization()`. Add `NSLocationWhenInUseUsageDescription` to your `Info.plist`, or iOS suppresses the prompt and permission is denied. An app that does not use `CoproductLocation` does not need it.
 
 **Inside/outside is delivered through the flag you already observe** — there is no separate geo-fence callback. When the device crosses the fence, the flag re-evaluates and your existing observation fires with the new value.
 
 **Fail-safe:** if permission is denied or location services are off, `device_location` stays unset and geo-fence rules fall through to the flag's default variation. No errors, no crash.
+
+## **What the SDK collects**
+
+The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`, which Xcode folds into your app's privacy report. All of it is used for app functionality, is linked to the user, and is never used for tracking:
+
+| Data type | Why |
+| :---- | :---- |
+| Device ID | `Coproduct.anonymousId`, the id the SDK generates for this install |
+| User ID | The identifier you pass to `identify` |
+| Purchase history | Purchases and entitlements recorded by the paywall |
+
+The SDK stores a small amount of state in `UserDefaults`, for its own use only. The manifest declares reason `CA92.1` for it, and the framework's manifest declares file timestamp access with reason `C617.1`. The SDK sets no tracking domains and does not use the advertising identifier.
+
+Location is collected only if you add `CoproductLocation` and call `enableLocation()` or a flow asks for it. The coordinates stay on the device, because geo-fence matching runs there. Add the Location data type to your own privacy answers only when you use that product.

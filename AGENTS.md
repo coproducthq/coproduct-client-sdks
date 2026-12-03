@@ -24,6 +24,7 @@ Every SDK surface has a build script under `scripts/build/`. Use these rather th
 | Surface | Source-linked (Debug, dev inner loop) | Artifact-linked (Release, release gate) |
 |---|---|---|
 | iOS | `scripts/build/source-linked-ios-demo.sh` | `scripts/build/artifact-linked-ios-consumer-test.sh` |
+| iOS (release) | — | `scripts/release/ios/release.sh` |
 | Android | `scripts/build/source-linked-android-demo.sh` | `scripts/build/artifact-linked-android-consumer-test.sh` |
 | React Native (iOS) | `scripts/build/source-linked-rn-demo-ios.sh` | `scripts/build/artifact-linked-rn-consumer-test-ios.sh` |
 | React Native (Android) | `scripts/build/source-linked-rn-demo-android.sh` | `scripts/build/artifact-linked-rn-consumer-test-android.sh` |
