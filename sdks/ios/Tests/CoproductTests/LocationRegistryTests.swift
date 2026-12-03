@@ -94,9 +94,20 @@ final class LocationRegistryTests: XCTestCase {
         }
     }
 
-    // Serves one geo-fenced flag around the saved fix and one around the live fix
+    // Serves one geo-fenced flag around the saved fix, one around the live fix,
+    // and one that is always on so a test can tell the snapshot has landed.
+    // `delay` holds each response back to stand in for a slow network
     private final class GeoTransport: HostTransport, @unchecked Sendable {
+        private let delay: TimeInterval
+
+        init(delay: TimeInterval = 0) {
+            self.delay = delay
+        }
+
         func request(req _: HttpRequest) async throws -> HttpResponse {
+            if delay > 0 {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
             let json = """
             {"snapshot":{"schemaVersion":1,"version":1,"generatedAt":"2026-01-01T00:00:00Z",\
             "environment":{"slug":"test","projectKey":"test"},\
@@ -114,7 +125,11 @@ final class LocationRegistryTests: XCTestCase {
             "targetingRules":[{"rule_id":"00000000-0000-4000-8000-0000000000e2",\
             "condition":{"type":"attribute","attribute":"device_location","operator":"within_radius","values":["1.5","2.5","1000"]},\
             "coverage":10000,"rollout":{"type":"variation","variation":"on"}}],\
-            "prerequisites":[],"experiment":null}],"segments":[]},\
+            "prerequisites":[],"experiment":null},\
+            {"key":"always-on","type":"BOOL","enabled":true,"isPaused":false,\
+            "variations":[{"key":"on","value":true},{"key":"off","value":false}],\
+            "offVariation":"off","fallthroughVariation":"on",\
+            "targetingRules":[],"prerequisites":[],"experiment":null}],"segments":[]},\
             "sdkContext":{"timezone":"UTC"}}
             """
             return HttpResponse(status: 200, body: Data(json.utf8), headers: [HttpHeader(name: "ETag", value: "v1")])
@@ -159,11 +174,28 @@ final class LocationRegistryTests: XCTestCase {
         permission: String = "granted",
         permitsSavedLocation: Bool = true
     ) {
+        register(factory, permission: permission, check: { permitsSavedLocation })
+    }
+
+    private func register(
+        _ factory: SourceFactory,
+        permission: String = "granted",
+        check: @escaping @Sendable () -> Bool
+    ) {
         LocationRegistry.register(
             makeSource: { onFix, onRevoke in factory.make(onFix, onRevoke) },
             requestPermission: { permission },
-            permitsSavedLocation: { permitsSavedLocation }
+            permitsSavedLocation: check
         )
+    }
+
+    // Reads a flag once the snapshot has landed, proven by the always-on flag,
+    // so a false result means the rule did not match rather than that the
+    // snapshot was not there yet
+    private func flagAfterSnapshot(_ key: String) async throws -> Bool {
+        let landed = try await waitForFlag("always-on")
+        XCTAssertTrue(landed, "the snapshot landed")
+        return Coproduct.getBool(key, default: false)
     }
 
     private func hasSavedFix() -> Bool {
@@ -273,7 +305,7 @@ final class LocationRegistryTests: XCTestCase {
         try await initialize(transport: GeoTransport())
 
         XCTAssertFalse(hasSavedFix(), "a revoked permission deletes the saved fix")
-        let matched = try await waitForFlag("near-saved")
+        let matched = try await flagAfterSnapshot("near-saved")
         XCTAssertFalse(matched, "a revoked permission does not restore the saved fix")
     }
 
@@ -283,12 +315,43 @@ final class LocationRegistryTests: XCTestCase {
 
         try await initialize(transport: GeoTransport())
 
-        let matched = try await waitForFlag("near-saved")
+        let matched = try await flagAfterSnapshot("near-saved")
         XCTAssertFalse(matched, "without location support the saved fix is not restored")
         XCTAssertEqual(
             LocationStore().locationAttributes(),
             ["device_location": .numberList([3.5, 4.5])],
             "without location support the saved fix stays on disk"
+        )
+    }
+
+    // The permission check runs while the first snapshot loads, so a slow
+    // status read and a slow network cost about the longer of the two rather
+    // than their sum
+    func testThePermissionCheckOverlapsTheFirstSnapshotLoad() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        register(SourceFactory(), check: {
+            Thread.sleep(forTimeInterval: 2)
+            return true
+        })
+        let config = CoproductConfig(
+            startupTimeout: 5,
+            transport: GeoTransport(delay: 2),
+            secureStore: TestSecureStore()
+        )
+
+        let start = Date()
+        try await Coproduct.initialize(sdkKey: Self.validKey, config: config)
+        let elapsed = Date().timeIntervalSince(start)
+
+        XCTAssertGreaterThanOrEqual(elapsed, 1.9, "initialize waits for the check")
+        XCTAssertLessThan(elapsed, 3.4, "the check and the snapshot load overlap")
+        XCTAssertTrue(
+            Coproduct.getBool("always-on", default: false),
+            "the snapshot landed before initialize returned"
+        )
+        XCTAssertTrue(
+            Coproduct.getBool("near-saved", default: false),
+            "the saved fix is restored before initialize returns"
         )
     }
 

@@ -49,7 +49,8 @@ final class CoproductLocationTests: XCTestCase {
         try? FileManager.default.removeItem(at: caches.appendingPathComponent("coproduct"))
     }
 
-    // Serves one flag that turns on near the saved fix
+    // Serves one flag that turns on near the saved fix and one that is always
+    // on, so a test can tell the snapshot has landed
     private final class GeoTransport: HostTransport, @unchecked Sendable {
         func request(req _: HttpRequest) async throws -> HttpResponse {
             let json = """
@@ -62,7 +63,11 @@ final class CoproductLocationTests: XCTestCase {
             "targetingRules":[{"rule_id":"00000000-0000-4000-8000-0000000000e1",\
             "condition":{"type":"attribute","attribute":"device_location","operator":"within_radius","values":["3.5","4.5","1000"]},\
             "coverage":10000,"rollout":{"type":"variation","variation":"on"}}],\
-            "prerequisites":[],"experiment":null}],"segments":[]},\
+            "prerequisites":[],"experiment":null},\
+            {"key":"always-on","type":"BOOL","enabled":true,"isPaused":false,\
+            "variations":[{"key":"on","value":true},{"key":"off","value":false}],\
+            "offVariation":"off","fallthroughVariation":"on",\
+            "targetingRules":[],"prerequisites":[],"experiment":null}],"segments":[]},\
             "sdkContext":{"timezone":"UTC"}}
             """
             return HttpResponse(status: 200, body: Data(json.utf8), headers: [HttpHeader(name: "ETag", value: "v1")])
@@ -220,7 +225,9 @@ final class CoproductLocationTests: XCTestCase {
         Self.writeSavedFix()
         registerLocationSupport(status: status)
         try await initialize(transport: GeoTransport())
-        return try await waitForFlag("near-saved")
+        let landed = try await waitForFlag("always-on")
+        XCTAssertTrue(landed, "the snapshot landed")
+        return Coproduct.getBool("near-saved", default: false)
     }
 
     func testInitializeRestoresTheSavedFixWhenAuthorized() async throws {
@@ -266,6 +273,43 @@ final class CoproductLocationTests: XCTestCase {
         await monitor.tick()
         XCTAssertEqual(revoked.value, 1, "status \(status.rawValue)")
         XCTAssertEqual(fixes.value, 0)
+        monitor.cancel()
+    }
+
+    func testEnableRevokesWhenDenied() async {
+        await assertEnable(status: .denied, revokes: true)
+    }
+
+    func testEnableRevokesWhenRestricted() async {
+        await assertEnable(status: .restricted, revokes: true)
+    }
+
+    func testEnableDoesNotRevokeWhenNotDetermined() async {
+        await assertEnable(status: .notDetermined, revokes: false)
+    }
+
+    func testSetIntervalRevokesWhenDenied() async {
+        await assertEnable(status: .denied, revokes: true, throughSetInterval: true)
+    }
+
+    // The permission request is faked as refused, so nothing prompts
+    private func assertEnable(
+        status: CLAuthorizationStatus,
+        revokes: Bool,
+        throughSetInterval: Bool = false
+    ) async {
+        let revoked = Counter()
+        let monitor = LocationMonitor(
+            onFix: { _, _ in },
+            onRevoke: { revoked.increment() },
+            authorizationStatus: { status },
+            requestPermission: { false }
+        )
+        let granted = throughSetInterval
+            ? await monitor.setInterval(60)
+            : await monitor.enable()
+        XCTAssertFalse(granted)
+        XCTAssertEqual(revoked.value, revokes ? 1 : 0, "status \(status.rawValue)")
         monitor.cancel()
     }
 

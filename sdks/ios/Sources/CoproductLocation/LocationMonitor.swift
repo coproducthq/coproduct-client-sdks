@@ -94,7 +94,7 @@ final class AuthorizationRequester: NSObject, CLLocationManagerDelegate {
 /// `await` and get back only a `Sendable` `Bool`, rather than storing a
 /// main-actor-isolated acquirer as a property.
 @MainActor
-private func requestLocationPermissionOnce() async -> Bool {
+func requestLocationPermissionOnce() async -> Bool {
     await LocationAcquirer().requestPermission()
 }
 
@@ -127,6 +127,7 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
     private let onFix: @Sendable (Double, Double) -> Void
     private let onRevoke: @Sendable () -> Void
     private let authorizationStatus: @Sendable () -> CLAuthorizationStatus
+    private let requestPermission: @Sendable () async -> Bool
 
     private var interval: TimeInterval = LocationMonitor.defaultInterval
     private var enabled = false
@@ -142,19 +143,32 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
     init(
         onFix: @escaping @Sendable (Double, Double) -> Void,
         onRevoke: @escaping @Sendable () -> Void,
-        authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus = currentLocationAuthorizationStatus
+        authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus = currentLocationAuthorizationStatus,
+        requestPermission: @escaping @Sendable () async -> Bool = requestLocationPermissionOnce
     ) {
         self.onFix = onFix
         self.onRevoke = onRevoke
         self.authorizationStatus = authorizationStatus
+        self.requestPermission = requestPermission
     }
 
     /// Request permission and, if granted, turn location on. Returns whether
-    /// permission was granted. Idempotent: a second call does not re-prompt once
-    /// authorized or restart the loop.
+    /// permission was granted. A denied or restricted answer calls `onRevoke`.
+    /// Idempotent: a second call does not re-prompt once authorized or restart
+    /// the loop.
     func enable() async -> Bool {
-        let granted = await requestLocationPermissionOnce()
-        guard granted else { return false }
+        let granted = await requestPermission()
+        guard granted else {
+            // A refusal the user or a policy made deletes the saved fix now.
+            // An undecided status keeps it
+            if revokesSavedLocation(authorizationStatus()) {
+                lock.lock()
+                let alive = !stopped
+                lock.unlock()
+                if alive { onRevoke() }
+            }
+            return false
+        }
         lock.lock()
         let shouldStart = !enabled && !stopped
         if shouldStart {

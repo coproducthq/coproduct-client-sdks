@@ -658,6 +658,12 @@ package final class Instances: @unchecked Sendable {
         // Wrap whichever secure store is in use so the anonymous id the core
         // reads or writes through it is remembered for the anonymousId accessor
         let secureStore = AnonymousIdCapturingSecureStore(inner: config.secureStore ?? KeychainSecureStore())
+        // The saved-location permission check reads OS state and can be slow, so
+        // it starts now and runs alongside the core build and the first poll.
+        // Without registered location support there is nothing to check
+        let savedLocationPermission = LocationRegistry.registeredSavedLocationCheck().map { check in
+            Task.detached { check() }
+        }
         let inner: CoproductFFI.CoproductClient
         do {
             inner = try await Self.doInitialize(sdkKey: sdkKey, config: config, secureStore: secureStore)
@@ -750,7 +756,33 @@ package final class Instances: @unchecked Sendable {
         guard await waitForFirstPoll(inner, startupTimeout: config.startupTimeout) else {
             throw CoproductError.cancelledByShutdown
         }
+        if let savedLocationPermission {
+            await Self.restoreSavedLocation(into: inner, permitted: await savedLocationPermission.value)
+            guard defaultInstance() === inner else { throw CoproductError.cancelledByShutdown }
+        }
         return inner
+    }
+
+    // Seed device_location from the last stored fix so a geo-fence can evaluate
+    // from the last known position before a fresh fix arrives. It lands before
+    // initialize returns. Live acquisition starts only when the host enables
+    // location, never here, so no permission prompt appears. A denied or
+    // restricted permission deletes the fix so a user who turned location off
+    // stops matching. The store is read here rather than when the check started
+    // so a fix saved in between is the one restored
+    private static func restoreSavedLocation(
+        into client: CoproductFFI.CoproductClient,
+        permitted: Bool
+    ) async {
+        let store = LocationStore()
+        guard permitted else {
+            store.clear()
+            return
+        }
+        let attributes = store.locationAttributes()
+        if !attributes.isEmpty {
+            await client.setAutoPopulatedNow(attributes: attributes)
+        }
     }
 
     // Waits up to startupTimeout for the first poll to move the provider off
@@ -809,22 +841,8 @@ package final class Instances: @unchecked Sendable {
         for (key, value) in UtmStore().utmAttributes() {
             autoAttributes[key] = value
         }
-        // Seed device_location from the last stored fix so a geo-fence can evaluate
-        // from the last known position at launch. Live acquisition starts only when
-        // the host enables location, never here, so no permission prompt appears.
-        // Without registered location support the permission can't be checked,
-        // so the fix is neither restored nor deleted. A denied or restricted
-        // permission deletes it so a user who turned location off stops matching
-        if let permitsSavedLocation = LocationRegistry.registeredSavedLocationCheck() {
-            let store = LocationStore()
-            if permitsSavedLocation() {
-                for (key, value) in store.locationAttributes() {
-                    autoAttributes[key] = value
-                }
-            } else {
-                store.clear()
-            }
-        }
+        // The saved device_location is seeded later in runInitialize, once its
+        // permission check finishes, so that check never delays this step
         await client.setAutoPopulatedNow(attributes: autoAttributes)
 
         return client
