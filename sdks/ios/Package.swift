@@ -34,7 +34,10 @@ let package = Package(
         ),
         .target(
             name: "Coproduct",
-            dependencies: ["CoproductFFI"]
+            dependencies: ["CoproductFFI"],
+            resources: [
+                .copy("PrivacyInfo.xcprivacy"),
+            ]
         ),
         .target(
             name: "CoproductLocation",
