@@ -74,3 +74,11 @@ Flutter release PR starts the `Publish Flutter` workflow, which publishes to
 pub.dev once its checks pass. The merge is the release decision, and no one
 approves the publish step afterward. The maintainer steps are in
 `DEVELOPMENT.md`.
+
+The iOS SDK is released by release-please too. Merging its release PR starts the
+`Publish iOS` workflow, which builds and gates the release, publishes it to the
+read-only mirror `coproducthq/coproduct-ios-sdk`, confirms that a fresh app
+installs and runs the published release, and then finishes the GitHub release.
+Developers install from the mirror with plain version tags, such as `1.0.0`. The
+pipeline, the mirror checklist, and the runbook for a bad version are in the iOS
+section of `DEVELOPMENT.md`.

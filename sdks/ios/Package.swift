@@ -13,6 +13,10 @@ let package = Package(
             name: "Coproduct",
             targets: ["Coproduct"]
         ),
+        .library(
+            name: "CoproductLocation",
+            targets: ["CoproductLocation"]
+        ),
     ],
     targets: [
         .binaryTarget(
@@ -30,7 +34,17 @@ let package = Package(
         ),
         .target(
             name: "Coproduct",
-            dependencies: ["CoproductFFI"]
+            dependencies: ["CoproductFFI"],
+            resources: [
+                .copy("PrivacyInfo.xcprivacy"),
+            ]
+        ),
+        .target(
+            name: "CoproductLocation",
+            dependencies: ["Coproduct"],
+            resources: [
+                .copy("PrivacyInfo.xcprivacy"),
+            ]
         ),
         .testTarget(
             name: "CoproductTests",
@@ -38,6 +52,10 @@ let package = Package(
             resources: [
                 .copy("Coproduct.storekit"),
             ]
+        ),
+        .testTarget(
+            name: "CoproductLocationTests",
+            dependencies: ["CoproductLocation", "Coproduct"]
         ),
     ],
     swiftLanguageModes: [.v5]

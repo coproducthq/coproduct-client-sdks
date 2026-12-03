@@ -19,6 +19,10 @@ jobs:
       react_native: ${{ steps.pick.outputs.react_native }}
       flutter: ${{ steps.pick.outputs.flutter }}
       release_config: ${{ steps.pick.outputs.release_config }}
+      ios: ${{ steps.pick.outputs.ios }}
+      ios_sdk: ${{ steps.pick.outputs.ios_sdk }}
+      ios_crates: ${{ steps.pick.outputs.ios_crates }}
+      ios_pipeline: ${{ steps.pick.outputs.ios_pipeline }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,16 +38,36 @@ jobs:
           if printf '%s\n' "$changed" | grep -qE '^(sdks/react-native/|scripts/release/react-native/)'; then rn=true; fi
           if printf '%s\n' "$changed" | grep -qE '^(sdks/flutter/|ffi/coproduct-ffi-frb/|core/|scripts/release/flutter/|Cargo\.lock$|Cargo\.toml$|rust-toolchain\.toml$)'; then fl=true; fi
           if printf '%s\n' "$changed" | grep -qxF -f <(printf '%s\n' "$watched"); then cfg=true; fi
+          # The React Native and Flutter copies of the framework privacy
+          # manifest select iOS too, because all three must stay identical
+          ios=false; ios_sdk=false; ios_crates=false; ios_pipeline=false
+          if printf '%s\n' "$changed" | grep -qE '^(sdks/ios/|scripts/release/ios/|scripts/package/ios-|consumer-tests/ios|core/|ffi/coproduct-ffi-uniffi/|ffi/coproduct-ffi-frb/apple/PrivacyInfo\.xcprivacy$|sdks/react-native/coproduct/native/PrivacyInfo\.xcprivacy$|Cargo\.lock$|Cargo\.toml$|rust-toolchain\.toml$)'; then ios=true; fi
+          # The Rust build, the simulator, and the unit tests run only when the
+          # package's code or what it is built from changes
+          if printf '%s\n' "$changed" | grep -qE '^(sdks/ios/(Sources|Tests)/|sdks/ios/Package\.swift$|core/|ffi/coproduct-ffi-uniffi/|Cargo\.(lock|toml)$|rust-toolchain\.toml$|scripts/package/ios-build-xcframework\.sh$)'; then ios_sdk=true; fi
+          if printf '%s\n' "$changed" | grep -qE '^(Cargo\.lock$|core/|ffi/coproduct-ffi-uniffi/)'; then ios_crates=true; fi
+          # Script tests and docs run elsewhere, so they never start the
+          # release archive on their own
+          pipeline_changed=$(printf '%s\n' "$changed" | grep -vE '\.test\.(sh|mjs)$|\.md$' || true)
+          if printf '%s\n' "$pipeline_changed" | grep -qE '^(scripts/release/ios/|scripts/package/ios-(release-xcframework|spm-fixture)\.sh$|scripts/build/artifact-linked-ios-consumer-test\.sh$|scripts/audit/apple-framework-check\.sh$|consumer-tests/ios|sdks/ios/Package\.swift$|sdks/ios/Framework/)'; then ios_pipeline=true; fi
           {
             echo "react_native=$rn"
             echo "flutter=$fl"
             echo "release_config=$cfg"
+            echo "ios=$ios"
+            echo "ios_sdk=$ios_sdk"
+            echo "ios_crates=$ios_crates"
+            echo "ios_pipeline=$ios_pipeline"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Checks selected"
             echo "- React Native tests and README examples: $rn"
             echo "- Flutter format, analysis, and tests: $fl"
             echo "- Release config: $cfg"
+            echo "- iOS script tests and privacy manifests: $ios"
+            echo "- iOS unit tests on a simulator: $ios_sdk"
+            echo "- iOS license audit: $ios_crates"
+            echo "- iOS release archive for a release pipeline change: $ios_pipeline"
             scripts/release/core-changed.sh --check "$BASE_SHA" "chore: describe" | sed 's/^/- shared core: /'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -69,6 +93,13 @@ jobs:
       - run: |
           base=$(scripts/release/pr-base.sh)
           scripts/release/ci-report.sh "Version identity" -- scripts/release/identity/check.sh --base "$base"
+      # Applies only to a PR that changes iOS, and proves it leaves the React
+      # Native and Flutter release setup alone
+      - env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          base=$(scripts/release/pr-base.sh)
+          scripts/release/ci-report.sh "SDK isolation" -- scripts/release/sdk-isolation-check.sh "$base"
 
   core:
     name: Shared core release
@@ -179,6 +210,187 @@ jobs:
           COPRODUCT_RELEASE_LOG: ${{ runner.temp }}/release.log
         run: scripts/release/ci-report.sh "Flutter release archive" -- scripts/release/flutter/measure.sh
 
+  # The iOS package's unit tests on a simulator, the release script tests that
+  # need macOS, and the privacy manifests. The Rust build, the simulator, and
+  # the unit tests run only when ios_sdk says the package's code changed. Only
+  # the arm64 simulator slice is built, because the runner is arm64, and the
+  # release archive and the publish build every slice. The Rust cache is for
+  # PR runs only. A cache a PR makes is visible only to that PR, so it speeds
+  # up re-pushes, not first runs. The iOS release PR is covered by the release
+  # archive job instead
+  ios:
+    name: iOS SDK
+    needs: select
+    if: needs.select.outputs.ios == 'true' && github.head_ref != 'release-please--branches--main--components--ios'
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Selected before the boot, so the simulator runs under the pinned
+      # Xcode's simctl
+      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      # The boot overlaps the Rust build, and the test step waits for it
+      - name: Start booting the iOS 26.5 iPhone 17 simulator
+        if: needs.select.outputs.ios_sdk == 'true'
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          scripts/release/ios/boot-sim.sh --no-wait com.apple.CoreSimulator.SimRuntime.iOS-26-5 "iPhone 17"
+      - name: Install Rust from rust-toolchain.toml
+        if: needs.select.outputs.ios_sdk == 'true'
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          rustup toolchain install
+          rustc --version
+      - if: needs.select.outputs.ios_sdk == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The release script tests read manifests and rewrite projects with node
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.14.0
+      # Only the tests that need macOS. The tooling job runs the rest of the
+      # iOS script tests through test-all.sh
+      - name: Run the macOS-only iOS release script tests
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          failed=''
+          for t in confirm stage-mirror privacy-check; do
+            t="scripts/release/ios/$t.test.sh"
+            echo "::group::$t"
+            if ! bash "$t"; then failed="${failed:+$failed, }$t"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error title=iOS release script tests failed::$failed"
+            exit 1
+          fi
+      - name: Build the simulator xcframework
+        if: needs.select.outputs.ios_sdk == 'true'
+        shell: bash
+        env:
+          COPRODUCT_IOS_SIM_ONLY: 1
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          scripts/package/ios-build-xcframework.sh
+      - id: sim
+        name: Wait for the simulator
+        if: needs.select.outputs.ios_sdk == 'true'
+        # Bounds a probe that hangs rather than answering slowly
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          udid=$(scripts/release/ios/boot-sim.sh com.apple.CoreSimulator.SimRuntime.iOS-26-5 "iPhone 17")
+          if ! [[ "$udid" =~ ^[0-9A-F-]{36}$ ]]; then
+            printf '::error::boot-sim.sh printed %q, not a UDID\n' "$udid"
+            exit 1
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      # By UDID, so the tests run on the simulator that was booted rather than
+      # any other iPhone 17 the runner image carries
+      - name: Run the iOS unit tests
+        if: needs.select.outputs.ios_sdk == 'true'
+        shell: bash
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          cd sdks/ios
+          ../../scripts/release/ci-report.sh "iOS unit tests" -- xcodebuild test -scheme Coproduct-Package \
+            -destination "platform=iOS Simulator,id=$UDID"
+      - name: Check the privacy manifests
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          scripts/release/ci-report.sh "iOS privacy manifests" -- scripts/release/ios/privacy-check.sh
+      # A crate change is audited here, so a new crate fails the PR that adds
+      # it rather than the iOS release PR
+      - if: needs.select.outputs.ios_crates == 'true'
+        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - name: Audit the iOS crate licenses
+        if: needs.select.outputs.ios_crates == 'true'
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          cd scripts/release/flutter
+          dart pub get
+          # The audit takes its paths relative to the repo root
+          ../ci-report.sh "iOS license audit" -- dart run bin/license_audit.dart \
+            --manifest-path ffi/coproduct-ffi-uniffi/Cargo.toml \
+            --package-dir sdks/ios \
+            --policy scripts/release/ios/license-policy.json \
+            --targets aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+  # Builds, stages, and gates an iOS release exactly as the publish build
+  # does, with no cache. It runs on the iOS release PR, and on any PR that
+  # changes the release pipeline, so a broken gate fails the PR that broke it
+  ios-release-archive:
+    name: iOS release archive
+    needs: select
+    if: (github.head_ref == 'release-please--branches--main--components--ios' || needs.select.outputs.ios_pipeline == 'true') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Selected before the boot, so the simulator runs under the pinned
+      # Xcode's simctl
+      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      # The boot overlaps the toolchain installs and the Rust build, and the
+      # sim step waits for it before the gates
+      - name: Start booting the iOS 26.5 iPhone 17 simulator
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          scripts/release/ios/boot-sim.sh --no-wait com.apple.CoreSimulator.SimRuntime.iOS-26-5 "iPhone 17"
+      - name: Install Rust from rust-toolchain.toml
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          rustup toolchain install
+          rustc --version
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.14.0
+      # Dart runs the acceptance fixture and the license audit
+      - uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - id: sim
+        name: Wait for the simulator
+        # Bounds a probe that hangs rather than answering slowly
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          udid=$(scripts/release/ios/boot-sim.sh com.apple.CoreSimulator.SimRuntime.iOS-26-5 "iPhone 17")
+          if ! [[ "$udid" =~ ^[0-9A-F-]{36}$ ]]; then
+            printf '::error::boot-sim.sh printed %q, not a UDID\n' "$udid"
+            exit 1
+          fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Build, stage, and gate the release
+        env:
+          COPRODUCT_IOS_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          # A cold simulator on a hosted runner starts slower than a warm one
+          # on a developer machine
+          COPRODUCT_IOS_LAUNCH_TIMEOUT: 180
+          # Holds only the copy of this step's console output the tee below
+          # saves, which is uploaded when the job fails
+          COPRODUCT_IOS_LOG_DIR: ${{ runner.temp }}/ios-logs
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          mkdir -p "$COPRODUCT_IOS_LOG_DIR"
+          scripts/release/ios/release.sh "$RUNNER_TEMP/ios-release" 2>&1 | tee "$COPRODUCT_IOS_LOG_DIR/release.log"
+      - name: Upload the release.sh output
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-release-archive-output-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-logs
+          retention-days: 14
+          if-no-files-found: warn
+
   tooling:
     name: Release tooling tests
     runs-on: ubuntu-24.04
@@ -202,7 +414,7 @@ jobs:
   all:
     name: All checks passed
     if: always()
-    needs: [select, title, identity, core, release-config, rn-tests, readme, flutter, release-archive, tooling, docs]
+    needs: [select, title, identity, core, release-config, rn-tests, readme, flutter, release-archive, ios, ios-release-archive, tooling, docs]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

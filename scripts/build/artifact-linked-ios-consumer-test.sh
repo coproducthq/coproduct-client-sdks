@@ -13,16 +13,9 @@ set -euo pipefail
 SCAFFOLD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$SCAFFOLD_ROOT"
 
-# Freshness precondition: this gate packages the committed CoproductFFI.xcframework
-# as-is, so fail fast if that committed binary is stale relative to the FFI surface
-# rather than rebuilding it here.
-./scripts/audit/ffi-symbol-freshness.sh \
-    "Rebuild and commit it before the release gate: ./scripts/package/ios-build-xcframework.sh" \
-    "sdks/ios/CoproductFFI.xcframework/ios-arm64/libcoproduct_ffi_uniffi.a"
-
-# Package the committed xcframework into the SwiftPM fixture. This archives the
-# existing sdks/ios/CoproductFFI.xcframework, it does not rebuild it, so the gate
-# tests the exact bytes a release would ship.
+# Build the release xcframework from source and stage the mirror's local
+# package into build/ios-spm, so the gate builds against the same tree a release
+# publishes
 ./scripts/package/ios-spm-fixture.sh
 
 # Discoverability guard: the generated bindings live in the CoproductFFI target,
@@ -31,15 +24,20 @@ cd "$SCAFFOLD_ROOT"
 # bucketForVectors) from autocomplete and from a plain `import Coproduct`. This is
 # not a hard boundary: SwiftPM builds every target's module into the products
 # directory, so `import CoproductFFI` still resolves for a determined consumer.
-# This check only asserts the product list stays clean, which is the intended
-# posture, not that the module is truly unreachable.
+# This check only asserts the product list is exactly Coproduct and
+# CoproductLocation, which is the intended posture
 FIXTURE_PKG="build/ios-spm/Package.swift"
-PRODUCTS_BLOCK="$(awk '/products:/{p=1} /targets:/{p=0} p' "$FIXTURE_PKG")"
-if printf '%s' "$PRODUCTS_BLOCK" | grep -qE '"CoproductFFI"'; then
-    echo "ERROR: CoproductFFI is exposed as a product; the raw generated bindings would be on the public surface" >&2
+PRODUCTS_BLOCK="$(awk '/^    products: \[/{p=1} /^    targets: \[/{p=0} p' "$FIXTURE_PKG")"
+PRODUCT_NAMES="$(printf '%s\n' "$PRODUCTS_BLOCK" | sed -n 's/^ *name: "\([^"]*\)".*/\1/p' | tr '\n' ' ')"
+if [[ "$PRODUCT_NAMES" != "Coproduct CoproductLocation " ]]; then
+    echo "ERROR: products are [$PRODUCT_NAMES], expected exactly Coproduct and CoproductLocation" >&2
     exit 1
 fi
-echo "discoverability guard passed: CoproductFFI is not a product"
+if printf '%s' "$PRODUCTS_BLOCK" | grep -qE '"CoproductFFI"'; then
+    echo "ERROR: CoproductFFI is exposed through a product; the raw generated bindings would be on the public surface" >&2
+    exit 1
+fi
+echo "discoverability guard passed: the products are Coproduct and CoproductLocation"
 
 # Build the consumer-test Xcode project against the generic iOS Simulator destination.
 # Release build: artifact-linked is the release gate, so exercise the same

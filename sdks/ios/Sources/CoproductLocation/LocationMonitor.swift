@@ -1,3 +1,4 @@
+import Coproduct
 import CoreLocation
 import Foundation
 #if canImport(UIKit)
@@ -59,9 +60,9 @@ final class LocationAcquirer: NSObject, CLLocationManagerDelegate {
 }
 
 /// Bridges `CLLocationManager`'s authorization delegate callback to one `async`
-/// call, matching the onboarding PermissionBridge's requester.
+/// call. The monitor and the onboarding permission handler both use it
 @MainActor
-private final class AuthorizationRequester: NSObject, CLLocationManagerDelegate {
+final class AuthorizationRequester: NSObject, CLLocationManagerDelegate {
     private let manager: CLLocationManager
     private var continuation: CheckedContinuation<CLAuthorizationStatus, Never>?
 
@@ -110,7 +111,7 @@ private func acquireLocationOnce() async -> (Double, Double)? {
 /// publishes `device_location` so a geo-fence re-evaluates. The SDK holds no
 /// continuous `CLLocationManager` subscription; it reads one fix per tick on the
 /// host's cadence.
-final class LocationMonitor: @unchecked Sendable {
+final class LocationMonitor: LocationSource, @unchecked Sendable {
     /// Interval used when the host enables location without naming one.
     static let defaultInterval: TimeInterval = 120
     /// Smallest repeating interval, so an over-eager caller cannot drain the battery.

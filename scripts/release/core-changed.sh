@@ -25,8 +25,8 @@ group_paths() {
 }
 group_sdks() {
   case "$1" in
-    core) echo 'react-native flutter' ;;
-    uniffi) echo 'react-native' ;;
+    core) echo 'react-native flutter ios' ;;
+    uniffi) echo 'react-native ios' ;;
     frb) echo 'flutter' ;;
   esac
 }

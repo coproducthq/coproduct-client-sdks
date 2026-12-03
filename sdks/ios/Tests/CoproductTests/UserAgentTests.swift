@@ -50,6 +50,12 @@ final class UserAgentTests: XCTestCase {
         // headers
         try await Coproduct.initialize(sdkKey: Self.validKey, config: config)
 
-        XCTAssertEqual(transport.userAgent, "coproduct-ios/0.0.1-dev")
+        XCTAssertEqual(transport.userAgent, "coproduct-ios/\(coproductSDKVersion)")
+    }
+
+    func testSDKVersionIsThreeIntegers() {
+        XCTAssertNotNil(
+            coproductSDKVersion.range(of: "^[0-9]+\\.[0-9]+\\.[0-9]+$", options: .regularExpression)
+        )
     }
 }

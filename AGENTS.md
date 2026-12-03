@@ -24,6 +24,7 @@ Every SDK surface has a build script under `scripts/build/`. Use these rather th
 | Surface | Source-linked (Debug, dev inner loop) | Artifact-linked (Release, release gate) |
 |---|---|---|
 | iOS | `scripts/build/source-linked-ios-demo.sh` | `scripts/build/artifact-linked-ios-consumer-test.sh` |
+| iOS (release) | — | `scripts/release/ios/release.sh` |
 | Android | `scripts/build/source-linked-android-demo.sh` | `scripts/build/artifact-linked-android-consumer-test.sh` |
 | React Native (iOS) | `scripts/build/source-linked-rn-demo-ios.sh` | `scripts/build/artifact-linked-rn-consumer-test-ios.sh` |
 | React Native (Android) | `scripts/build/source-linked-rn-demo-android.sh` | `scripts/build/artifact-linked-rn-consumer-test-android.sh` |
@@ -45,7 +46,7 @@ the repository. A developer integrating Coproduct needs only the documented
 supported Flutter/Dart versions; FVM never appears in the package README. See
 `DEVELOPMENT.md` for the floor gate and the release runbooks.
 
-Android-touching scripts require `JAVA_HOME` (JDK 17), `ANDROID_HOME`, and `ANDROID_NDK_HOME` (`27.1.12297006`) to be set (except `scripts/package/rn-build-native.sh android` and `scripts/package/android-build-jnilibs.sh`, which need only `ANDROID_NDK_HOME` and `cargo-ndk`). iOS-touching scripts require Xcode and CocoaPods on PATH (except `scripts/package/rn-build-native.sh ios`, which needs only Xcode). Supporting packaging scripts live under `scripts/package/` (`ios-build-xcframework.sh` rebuilds `CoproductFFI.xcframework` from Rust source, `ios-spm-binary.sh` archives it, `ios-spm-fixture.sh` packages the consumer-test fixture). When a change alters the UniFFI-exposed surface, rebuild the xcframework (the source-linked iOS build does this automatically) so the iOS bindings link against the live symbols.
+Android-touching scripts require `JAVA_HOME` (JDK 17), `ANDROID_HOME`, and `ANDROID_NDK_HOME` (`27.1.12297006`) to be set (except `scripts/package/rn-build-native.sh android` and `scripts/package/android-build-jnilibs.sh`, which need only `ANDROID_NDK_HOME` and `cargo-ndk`). iOS-touching scripts require Xcode and CocoaPods on PATH (except `scripts/package/rn-build-native.sh ios`, which needs only Xcode). Supporting packaging scripts live under `scripts/package/` (`ios-build-xcframework.sh` rebuilds `CoproductFFI.xcframework` from Rust source, `ios-release-xcframework.sh` builds the release `coproduct_ffi_uniffiFFI.xcframework`, `ios-spm-fixture.sh` stages the mirror package the consumer test builds against). When a change alters the UniFFI-exposed surface, rebuild the xcframework (the source-linked iOS build does this automatically) so the iOS bindings link against the live symbols.
 
 `DEVELOPMENT.md` documents the underlying manual commands for stage-by-stage debugging.
 

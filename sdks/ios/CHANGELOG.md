@@ -1,5 +1,19 @@
 ## Unreleased
 
+Added the `CoproductLocation` product. GPS geo-fencing moved into it, so apps
+that never use location no longer link CoreLocation. Add the product, import
+`CoproductLocation`, and call `Coproduct.registerLocationSupport()` once at
+launch next to `initialize`. `enableLocation()`, `setLocationUpdateInterval(_:)`,
+and `refreshLocation()` now live in `CoproductLocation` and register support
+themselves. Without registration, an onboarding location step answers "denied"
+and the SDK logs the lines to add. `NSLocationWhenInUseUsageDescription` is
+needed only with `CoproductLocation`.
+
+Added privacy manifests. The SDK declares device ID, user ID, and purchase
+history as collected for app functionality and linked to the user, with no
+tracking, and the framework declares its file timestamp and `UserDefaults`
+access reasons.
+
 Added `Coproduct.captureAttribution(url:)`, which saves UTM parameters from a
 link and sets first-touch and last-touch attributes for targeting rules.
 
