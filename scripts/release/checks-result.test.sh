@@ -26,4 +26,6 @@ out=$(printf '%s' '{"flutter":{"result":"failure"}}' | "$script" 2>&1)
 if printf '%s' "$out" | grep -q '1 check failed: Flutter checks'; then echo 'ok   labels the Flutter check'; else echo "FAIL labels the Flutter check: $out"; fails=$((fails + 1)); fi
 out=$(printf '%s' '{"release-archive":{"result":"failure"}}' | "$script" 2>&1)
 if printf '%s' "$out" | grep -q '1 check failed: Flutter release archive'; then echo 'ok   labels the Flutter release archive check'; else echo "FAIL labels the Flutter release archive check: $out"; fails=$((fails + 1)); fi
+out=$(printf '%s' '{"ios":{"result":"failure"},"ios-release-archive":{"result":"failure"}}' | "$script" 2>&1)
+if printf '%s' "$out" | grep -q '2 checks failed: iOS SDK, iOS release archive'; then echo 'ok   labels the iOS checks'; else echo "FAIL labels the iOS checks: $out"; fails=$((fails + 1)); fi
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

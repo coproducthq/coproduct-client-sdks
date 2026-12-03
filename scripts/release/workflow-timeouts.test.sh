@@ -910,6 +910,7 @@ if ! rpout=$(ruby -ryaml -e '
   packages = [
     { "path" => "sdks/react-native/coproduct", "workflow" => "publish.yml", "prefix" => "react-native-v" },
     { "path" => "sdks/flutter/coproduct", "workflow" => "publish-flutter.yml", "prefix" => "flutter-v" },
+    { "path" => "sdks/ios", "workflow" => "publish-ios.yml", "prefix" => "ios-v" },
   ]
   packages.each do |pkg|
     path, workflow, prefix = pkg.values_at("path", "workflow", "prefix")
@@ -969,11 +970,16 @@ if ! rpout=$(ruby -ryaml -e '
   rn = steps.index { |s| s["run"].to_s.include?("actions/workflows/publish.yml/dispatches") }
   fl_token = steps.index { |s| s["id"] == "flutter-dispatch-token" }
   problems << "the Flutter dispatch token step does not come right after the React Native dispatch" unless rn && fl_token == rn + 1
+  # The iOS pair follows the Flutter pair, so neither earlier pair moves
+  fl = steps.index { |s| s["run"].to_s.include?("actions/workflows/publish-flutter.yml/dispatches") }
+  ios_token = steps.index { |s| s["id"] == "ios-dispatch-token" }
+  problems << "the iOS dispatch token step does not come right after the Flutter dispatch" unless fl && ios_token == fl + 1
   # A manual run whose tag has neither prefix starts nothing, so it must fail
   # rather than end green
-  want_refuse = "github.event_name == #{q}workflow_dispatch#{q} && !startsWith(inputs.tag, #{q}react-native-v#{q}) && !startsWith(inputs.tag, #{q}flutter-v#{q})"
+  want_refuse = "github.event_name == #{q}workflow_dispatch#{q} && !startsWith(inputs.tag, #{q}react-native-v#{q}) && !startsWith(inputs.tag, #{q}flutter-v#{q}) && !startsWith(inputs.tag, #{q}ios-v#{q})"
   refuse = steps.find { |s| s["if"].to_s.strip == want_refuse }
-  problems << "no step fails a manual run whose tag has neither prefix" unless refuse && refuse["run"].to_s =~ /^\s*exit 1\s*$/
+  problems << "no step fails a manual run whose tag has no known prefix" unless refuse && refuse["run"].to_s =~ /^\s*exit 1\s*$/
+  problems << "the refuse step does not name ios-v1.2.3" unless refuse && refuse["run"].to_s.include?("ios-v1.2.3")
   # Expressions reach a shell only through env, never spliced into the script
   steps.each do |s|
     problems << "a run script contains ${{ }}: #{s["name"] || s["id"] || s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
@@ -985,6 +991,63 @@ elif [ -z "$rpout" ]; then
   echo "ok   $rp: release-please is pinned and dispatches each publish workflow on its tag ref"
 else
   while IFS= read -r line; do echo "FAIL $rp: $line"; done <<< "$rpout"
+  fails=$((fails + 1))
+fi
+
+# The iOS PR jobs run on macOS runners, so each has a time limit. Most other
+# PR jobs have none, so pr-checks.yml stays out of the loop at the top
+pc=.github/workflows/pr-checks.yml
+if ! pcout=$(ruby -ryaml -e '
+  wf = YAML.load_file(ARGV[0])
+  q = "\x27"
+  jobs = wf["jobs"] || {}
+  problems = []
+  steps_of = ->(name) { (jobs[name] || {})["steps"] || [] }
+  %w[ios ios-release-archive].each do |name|
+    job = jobs[name]
+    if job.nil?
+      problems << "there is no #{name} job"
+      next
+    end
+    problems << "#{name} has no timeout-minutes" unless job["timeout-minutes"].is_a?(Integer)
+    problems << "#{name} does not run on macos-26" unless job["runs-on"] == "macos-26"
+    problems << "#{name} is not in all.needs" unless Array((jobs["all"] || {})["needs"]).include?(name)
+    problems << "#{name} does not need select" unless Array(job["needs"]).include?("select")
+    steps_of.(name).each do |s|
+      u = s["uses"].to_s
+      problems << "#{name} uses an action not pinned to a full SHA: #{u}" unless u.empty? || u =~ /@[0-9a-f]{40}\z/
+      problems << "a #{name} run script contains ${{ }}: #{s["name"] || s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
+    end
+  end
+  problems << "ios runs unless select says ios changed" unless (jobs["ios"] || {})["if"].to_s.include?("needs.select.outputs.ios == #{q}true#{q}")
+  # The release archive is the publish build, which uses no cache
+  archive = steps_of.("ios-release-archive")
+  problems << "ios-release-archive uses a cache" if archive.any? { |s| s["uses"].to_s =~ %r{\A(actions/cache|Swatinem/rust-cache)@} }
+  rel = archive.find { |s| s["run"].to_s.include?("scripts/release/ios/release.sh") }
+  if rel.nil?
+    problems << "ios-release-archive does not run scripts/release/ios/release.sh"
+  else
+    problems << "ios-release-archive does not take the UDID from the sim step" unless (rel["env"] || {})["COPRODUCT_IOS_SIM_UDID"] == "${{ steps.sim.outputs.udid }}"
+  end
+  arch_if = (jobs["ios-release-archive"] || {})["if"].to_s
+  problems << "ios-release-archive does not run on the iOS release PR" unless arch_if.include?("github.head_ref == #{q}release-please--branches--main--components--ios#{q}")
+  problems << "ios-release-archive does not run on pipeline changes" unless arch_if.include?("needs.select.outputs.ios_pipeline == #{q}true#{q}")
+  problems << "ios-release-archive runs for forks" unless arch_if.include?("github.event.pull_request.head.repo.full_name == github.repository")
+  # The isolation check reads the head branch only through env
+  iso = steps_of.("identity").find { |s| s["run"].to_s.include?("scripts/release/sdk-isolation-check.sh") }
+  if iso.nil?
+    problems << "the identity job does not run sdk-isolation-check.sh"
+  else
+    problems << "the isolation check does not get HEAD_REF from github.head_ref" unless (iso["env"] || {})["HEAD_REF"] == "${{ github.head_ref }}"
+    problems << "the isolation check run script contains ${{ }}" if iso["run"].to_s.include?("${{")
+  end
+  puts problems
+' "$pc" 2>&1); then
+  echo "FAIL $pc: could not parse: $pcout"; fails=$((fails + 1))
+elif [ -z "$pcout" ]; then
+  echo "ok   $pc: the iOS jobs are timed, pinned, and wired into the checks"
+else
+  while IFS= read -r line; do echo "FAIL $pc: $line"; done <<< "$pcout"
   fails=$((fails + 1))
 fi
 

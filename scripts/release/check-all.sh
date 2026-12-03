@@ -24,6 +24,9 @@ if printf '%s\n' "$changed" | grep -qE '^(sdks/react-native/|scripts/release/rea
   run "README examples compile" bash -c 'cd sdks/react-native/coproduct && yarn build >/dev/null && scripts/readme-typecheck.sh'
   run "Optional paywall packages" node scripts/release/react-native/optional-peers.mjs
 fi
+if printf '%s\n' "$changed" | grep -qE '^(sdks/ios/|scripts/release/ios/)'; then
+  run "iOS privacy manifests" scripts/release/ios/privacy-check.sh
+fi
 echo "Release config runs in the PR checks only, because it reads the pushed branch."
 if [ -n "$failed" ]; then
   echo "Failed: $failed"
