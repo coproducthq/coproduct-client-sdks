@@ -325,9 +325,9 @@ fi
 new_case check-only
 snapshot
 CHECK_ONLY=1 publish 1.0.0
-[[ "$STATUS" -eq 0 && "$(calls)" == immutable && "$OUT" == *"COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"* \
-    && "$OUT" != *"COPRODUCT_IOS_PUBLISH_STATUS"* ]] && unchanged \
-    && ok "--check-only passes a good stage after the immutable check alone, with no writes" \
+[[ "$STATUS" -eq 0 && "$(calls)" == "immutable list setup-git" && "$OUT" == *"COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"* \
+    && "$OUT" != *"COPRODUCT_IOS_PUBLISH_STATUS"* && "$OUT" != *already-published* ]] && unchanged \
+    && ok "--check-only passes a good stage after the read-only checks alone, with no writes" \
     || bad "--check-only on a good stage exited $STATUS with calls [$(calls)]: $OUT"
 
 new_case check-only-immutable-off
@@ -346,6 +346,41 @@ CHECK_ONLY=1 publish 1.0.0
 [[ "$STATUS" -eq 4 && -z "$(calls)" ]] && unchanged \
     && ok "--check-only refuses a staged mirror/.git: exit 4, before any gh call" \
     || bad "--check-only with a staged mirror/.git exited $STATUS with calls [$(calls)]"
+
+new_case check-only-published-other
+mkdir -p "$STATE/assets" && echo "another build" > "$STATE/assets/7"
+echo '[{"id": 6, "tag_name": "1.0.0", "target_commitish": "'"$(main_sha)"'", "draft": false, "assets": [{"id": 7, "name": "coproduct_ffi_uniffiFFI.xcframework.zip"}]}]' > "$STATE/releases.json"
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 3 && "$(calls)" == "immutable list download 7" ]] && unchanged && no_write_calls \
+    && ok "--check-only refuses a published 1.0.0 with another asset: exit 3, no writes" \
+    || bad "--check-only with a mismatched published asset exited $STATUS with calls [$(calls)]"
+
+new_case check-only-two-published
+echo '[{"id": 6, "tag_name": "1.0.0", "draft": false, "assets": []}, {"id": 8, "tag_name": "1.0.0", "draft": false, "assets": []}]' > "$STATE/releases.json"
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 3 && "$(calls)" == "immutable list" ]] && unchanged \
+    && ok "--check-only refuses two published 1.0.0 releases: exit 3, no writes" \
+    || bad "--check-only with two published releases exited $STATUS with calls [$(calls)]"
+
+new_case check-only-stray-tag
+tgit --git-dir="$BARE" tag 1.0.0 "$(main_sha)"
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 3 && "$(calls)" == "immutable list setup-git" && "$OUT" == *"tag but no published release"* ]] && unchanged \
+    && ok "--check-only refuses a stray 1.0.0 tag: exit 3, no writes" \
+    || bad "--check-only with a stray tag exited $STATUS with calls [$(calls)]: $OUT"
+
+new_case check-only-published-same
+mkdir -p "$STATE/assets" && cp "$STAGE/$ASSET" "$STATE/assets/7"
+echo '[{"id": 6, "tag_name": "1.0.0", "target_commitish": "'"$(main_sha)"'", "draft": false, "assets": [{"id": 7, "name": "coproduct_ffi_uniffiFFI.xcframework.zip"}]}]' > "$STATE/releases.json"
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 0 && "$(calls)" == "immutable list download 7" && "$OUT" == *$'already-published\n'* \
+    && "$OUT" == *"COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"* && "$OUT" != *"COPRODUCT_IOS_PUBLISH_STATUS"* ]] && unchanged \
+    && ok "--check-only on an already published identical asset exits 0 and says already-published" \
+    || bad "--check-only with the same published asset exited $STATUS with calls [$(calls)]: $OUT"
 
 # --- refusals write nothing --------------------------------------------------
 new_case immutable-off

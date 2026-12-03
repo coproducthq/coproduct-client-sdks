@@ -650,6 +650,7 @@ elif ! ios=$(ruby -ryaml -e '
     problems << "the mirror check GH_TOKEN is not the token step output" unless token_at && pub_steps[token_at]["id"] && e["GH_TOKEN"] == "${{ steps.#{pub_steps[token_at]["id"]}.outputs.token }}"
     problems << "the mirror check does not use shell: bash" unless s["shell"] == "bash"
     problems << "the mirror check does not name the runbook" unless run.include?("iOS bad-version runbook in DEVELOPMENT.md")
+    problems << "the mirror check does not stop with an error on exit 2, 3, 4, or 5" unless run =~ /^\s*2\s*\|\s*3\s*\|\s*4\s*\|\s*5\)/ && run.include?("::error::")
   end
   if attest_at.nil?
     problems << "publish does not attest the zip with actions/attest"

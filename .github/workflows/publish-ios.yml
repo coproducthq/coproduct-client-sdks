@@ -304,7 +304,8 @@ jobs:
           repositories: coproduct-ios-sdk
           permission-contents: write
           permission-administration: read
-      # Runs every refusal publish-mirror.sh makes before its first write, and
+      # Runs every refusal publish-mirror.sh can make without a write, on the
+      # stage, the mirror's settings, its published releases, and its tags, and
       # writes nothing, so a stage the publish would refuse is never attested
       - name: Check the stage would publish
         env:
@@ -320,15 +321,21 @@ jobs:
             rc=$?
           fi
           case "$rc" in
-            4) why="the staged release is not version $VERSION, or holds an unsafe path" ;;
-            5) why="immutable releases is off on the mirror" ;;
+            2 | 3 | 4 | 5)
+              case "$rc" in
+                2) why="it was called with arguments it does not accept" ;;
+                3) why="the mirror already holds $VERSION with a different asset, or a $VERSION tag with no release" ;;
+                4) why="the staged release is not version $VERSION, or holds an unsafe path" ;;
+                5) why="immutable releases is off on the mirror" ;;
+              esac
+              echo "::error::publish-mirror.sh --check-only refused with exit $rc because $why, so nothing was attested or published. Follow the iOS bad-version runbook in DEVELOPMENT.md"
+              exit "$rc"
+              ;;
             *)
               echo "::error::publish-mirror.sh --check-only failed with exit $rc, so nothing was attested or published. Re-running this job runs the check again"
               exit 1
               ;;
           esac
-          echo "::error::publish-mirror.sh --check-only refused with exit $rc because $why, so nothing was attested or published. Follow the iOS bad-version runbook in DEVELOPMENT.md"
-          exit "$rc"
       # Lets anyone check a downloaded asset came from this workflow's run on
       # its release tag with
       # gh attestation verify <zip> --repo coproducthq/coproduct-client-sdks

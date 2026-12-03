@@ -1464,8 +1464,9 @@ The run title says which it is, and the `mode` job says why.
    `iOS release archive` job.
 2. **Publish to the mirror** unpacks the stage, checks its SHA-256 against the
    build job's, and mints the mirror token. It runs `publish-mirror.sh
-   --check-only`, which makes every refusal the publish would make and writes
-   nothing, so a stage the publish would refuse is never attested. It then
+   --check-only`, which reads the stage, the mirror's settings, its published
+   releases, and its tags, makes every refusal the publish would make, and
+   writes nothing, so a stage the publish would refuse is never attested. It then
    attests the asset and runs `publish-mirror.sh`.
 3. **Confirm** has a fresh app resolve the mirror at exactly this version,
    download the asset from GitHub, build, and reach a ready SDK on a simulator.

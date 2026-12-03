@@ -7,9 +7,11 @@
 # Usage: publish-mirror.sh [--check-only] <stage-dir> <version>
 #   <stage-dir>   is what stage-mirror.sh wrote
 #   <version>     the plain X.Y.Z the mirror tags
-#   --check-only  runs the stage checks and the immutable releases check,
-#                 then exits 0 without writing anything, so a caller can
-#                 attest the asset only once the stage is known to publish
+#   --check-only  runs every refusal that needs no write, the stage checks,
+#                 the immutable releases check, an existing published
+#                 release, and a stray tag, then exits 0 without writing
+#                 anything, so a caller can attest the asset only once the
+#                 stage is known to publish
 #
 # Environment:
 #   GH_TOKEN       an App token for the mirror with contents write and
@@ -27,7 +29,8 @@
 #
 # On success stdout carries mirror-commit=, release-url=, then published or
 # already-published, and last COPRODUCT_IOS_PUBLISH_STATUS pass=true. With
-# --check-only it carries only COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true
+# --check-only it carries already-published when the mirror holds this exact
+# asset, and last COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true
 set -euo pipefail
 
 usage="usage: $0 [--check-only] <stage-dir> <version>"
@@ -155,12 +158,6 @@ jq -e 'type == "object"' <<<"$immutable" >/dev/null 2>&1 || fail "the immutable 
 [[ "$(jq -r '.enabled == true' <<<"$immutable")" == true ]] \
     || refuse 5 "immutable releases is off on $REPO, so a published tag could still move"
 
-if [[ "$CHECK_ONLY" == true ]]; then
-    say "check only: the stage and the mirror's settings pass, and nothing was written"
-    echo "COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"
-    exit 0
-fi
-
 # --- 2. an existing published release ----------------------------------------
 # The list includes drafts, which GET /releases/tags/{tag} never returns
 list_releases() {
@@ -187,6 +184,12 @@ case "$(jq length <<<"$published")" in
         got="$(sha256 "$WORK/published.zip")"
         [[ "$got" == "$CHECKSUM" ]] \
             || refuse 3 "mismatch: the published release $VERSION's asset is $got, but the stage is $CHECKSUM"
+        if [[ "$CHECK_ONLY" == true ]]; then
+            say "check only: the mirror already holds $VERSION with exactly this asset, and nothing was written"
+            echo "already-published"
+            echo "COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"
+            exit 0
+        fi
         echo "mirror-commit=$(jq -r '.[0].target_commitish' <<<"$published")"
         echo "release-url=https://github.com/$REPO/releases/tag/$VERSION"
         echo "already-published"
@@ -203,15 +206,29 @@ export GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 : > "$GIT_CONFIG_GLOBAL"
 gh auth setup-git --hostname github.com || fail "gh auth setup-git failed"
 
+# Publishing a release creates its tag, so a tag with no published release
+# was made some other way, and a release would silently adopt it
+refuse_stray_tag() { # refs
+    if awk -v t="refs/tags/$VERSION" '$2 == t || $2 == t "^{}" { found = 1 } END { exit !found }' <<<"$1"; then
+        refuse 3 "the mirror has a $VERSION tag but no published release $VERSION"
+    fi
+}
+
+# The check reads the refs without a clone, and the publish checks them
+# again from its clone
+if [[ "$CHECK_ONLY" == true ]]; then
+    # From the work directory, so no repository around the caller is read
+    remote_refs="$(git -C "$WORK" ls-remote "$REMOTE")" || fail "could not list the mirror's refs"
+    refuse_stray_tag "$remote_refs"
+    say "check only: the stage and the mirror pass every check that needs no write, and nothing was written"
+    echo "COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"
+    exit 0
+fi
+
 CLONE="$WORK/mirror"
 git clone --quiet "$REMOTE" "$CLONE" || fail "could not clone $REMOTE"
 remote_refs="$(git -C "$CLONE" ls-remote origin)" || fail "could not list the mirror's refs"
-
-# Publishing a release creates its tag, so a tag with no published release
-# was made some other way, and a release would silently adopt it
-if awk -v t="refs/tags/$VERSION" '$2 == t || $2 == t "^{}" { found = 1 } END { exit !found }' <<<"$remote_refs"; then
-    refuse 3 "the mirror has a $VERSION tag but no published release $VERSION"
-fi
+refuse_stray_tag "$remote_refs"
 
 main_sha="$(awk '$2 == "refs/heads/main" { print $1 }' <<<"$remote_refs")"
 if [[ -z "$main_sha" ]]; then
