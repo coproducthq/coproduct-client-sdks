@@ -97,6 +97,13 @@ check_entries() { # tar
             *\\*) problems="$problems
   $n: escaped name" ;;
         esac
+        # No staged part starts with a dot, and stage-mirror.sh deletes
+        # dotfiles, so one here is a .git or similar that the publish would
+        # copy into the mirror clone
+        case "/$n" in
+            */.*) problems="$problems
+  $n: hidden path component" ;;
+        esac
         case "$n" in
             stage|stage/mirror|stage/mirror/*|"stage/$ZIP"|stage/checksum) ;;
             *) problems="$problems

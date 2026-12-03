@@ -126,6 +126,17 @@ if [[ $rc -ne 0 ]] && printf '%s' "$out" | grep -q -F 'symlink'; then
 else
     bad "pack of a mirror tree with a symlink exited $rc"
 fi
+s="$T/dotgit/stage"
+make_stage "$s"
+mkdir -p "$s/mirror/.git"
+printf '[core]\n' > "$s/mirror/.git/config"
+out="$(bash "$HANDOFF" pack "$s" "$T/dotgit.tar" 2>&1)"; rc=$?
+if [[ $rc -ne 0 ]] && printf '%s' "$out" | grep -q -F 'stage/mirror/.git/config: hidden path component'; then
+    ok 'pack refuses a mirror tree that holds mirror/.git/config, naming it'
+else
+    bad "pack of a mirror tree with mirror/.git/config exited $rc"
+    printf '%s\n' "$out" | tail -3 | sed 's/^/       /'
+fi
 
 echo "the recorded hash"
 
@@ -191,6 +202,7 @@ const kinds = {
   local: () => add('stage/local/L.swift'),
   nonascii: () => add('stage/mirror/café.swift'),
   nopackage: () => {},
+  dotgit: () => { add('stage/mirror/.git/', { type: '5' }); add('stage/mirror/.git/config', { data: '[core]\n' }); },
 };
 if (!(kind in kinds)) throw new Error(`unknown kind ${kind}`);
 kinds[kind]();
@@ -201,7 +213,8 @@ make_tar() { node "$T/maketar.mjs" "$1" "$2"; }
 for case_ in "symlink:symlink" "hardlink:hard link" "dotdot:parent directory" \
              "absolute:absolute path" "device:device" "duplicate:duplicate" \
              "stray:outside stage/" "local:outside stage/" "nonascii:escaped name" \
-             "nopackage:stage/mirror/Package.swift: missing"; do
+             "nopackage:stage/mirror/Package.swift: missing" \
+             "dotgit:stage/mirror/.git/config: hidden path component"; do
     kind="${case_%%:*}" reason="${case_#*:}"
     bad_tar="$T/bad-$kind.tar"
     make_tar "$kind" "$bad_tar" || { bad "could not build the $kind archive"; continue; }
