@@ -124,8 +124,10 @@ expect_fail 'an iOS source change is checked' '.github/workflows/publish.yml cha
 setup; echo 'x' > scripts/release/ios/new.sh; echo 'changed: true' >> .github/workflows/publish-flutter.yml; commit
 expect_fail 'an iOS release script change is checked' '.github/workflows/publish-flutter.yml changed'
 
-setup; echo 'on: push' >> .github/workflows/publish-ios.yml; echo 'changed: true' >> .github/workflows/publish.yml; commit
-expect_fail 'a publish-ios.yml change is checked' '.github/workflows/publish.yml changed'
+# A workflow change across all three SDKs, such as an action bump, is not an
+# iOS change, so publish-ios.yml alone never makes the check apply
+setup; echo 'on: push' >> .github/workflows/publish-ios.yml; echo 'changed: true' >> .github/workflows/publish.yml; echo 'changed: true' >> .github/workflows/publish-flutter.yml; commit
+expect_pass 'a PR that edits publish.yml, publish-flutter.yml, and publish-ios.yml together is not checked' 'does not apply'
 
 setup; jq_edit .github/release-please-config.json '.packages["sdks/ios"] = {"release-type": "simple", "component": "ios"} | .packages["sdks/react-native/coproduct"].draft = false'; commit
 expect_fail 'adding sdks/ios to the release config is checked' 'the sdks/react-native/coproduct entry of .github/release-please-config.json changed'

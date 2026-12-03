@@ -47,11 +47,13 @@ for side in base head; do
     at "$rev" "$rp" "$scratch/$side-rp.yml"
 done
 
-# Whether the PR changes iOS: a path, or the sdks/ios entry of the config or
-# manifest. An entry that cannot be read on one side does not count
+# Whether the PR changes iOS: a path under sdks/ios/ or scripts/release/ios/,
+# or the sdks/ios entry of the config or manifest. publish-ios.yml alone does
+# not count, so a workflow change shared by every SDK, such as an action bump,
+# is not held to it. An entry that cannot be read on one side does not count
 changed=$(git diff --no-renames --name-only "$base" HEAD)
 ios=no
-if printf '%s\n' "$changed" | grep -qE '^(sdks/ios/|scripts/release/ios/|\.github/workflows/publish-ios\.yml$)'; then
+if printf '%s\n' "$changed" | grep -qE '^(sdks/ios/|scripts/release/ios/)'; then
     ios=yes
 fi
 for pair in 'config:.packages["sdks/ios"]' 'manifest:.["sdks/ios"]'; do
