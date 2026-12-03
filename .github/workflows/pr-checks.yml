@@ -255,7 +255,8 @@ jobs:
         run: |
           trap 'echo "step time: ${SECONDS}s"' EXIT
           scripts/package/ios-build-xcframework.sh
-      - name: Wait for the simulator
+      - id: sim
+        name: Wait for the simulator
         # Bounds a probe that hangs rather than answering slowly
         timeout-minutes: 10
         shell: bash
@@ -266,13 +267,18 @@ jobs:
             printf '::error::boot-sim.sh printed %q, not a UDID\n' "$udid"
             exit 1
           fi
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      # By UDID, so the tests run on the simulator that was booted rather than
+      # any other iPhone 17 the runner image carries
       - name: Run the iOS unit tests
         shell: bash
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
         run: |
           trap 'echo "step time: ${SECONDS}s"' EXIT
           cd sdks/ios
           ../../scripts/release/ci-report.sh "iOS unit tests" -- xcodebuild test -scheme Coproduct-Package \
-            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5'
+            -destination "platform=iOS Simulator,id=$UDID"
       - name: Check the privacy manifests
         shell: bash
         run: |

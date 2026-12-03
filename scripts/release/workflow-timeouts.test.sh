@@ -1020,6 +1020,21 @@ if ! pcout=$(ruby -ryaml -e '
     end
   end
   problems << "ios runs unless select says ios changed" unless (jobs["ios"] || {})["if"].to_s.include?("needs.select.outputs.ios == #{q}true#{q}")
+  # The unit tests run on the simulator the wait step booted, named by UDID
+  ios_steps = steps_of.("ios")
+  sim = ios_steps.find { |s| s["id"] == "sim" }
+  if sim.nil? || !sim["run"].to_s.include?("scripts/release/ios/boot-sim.sh")
+    problems << "the ios job has no sim step that waits on boot-sim.sh"
+  elsif !sim["run"].to_s.include?(%q(echo "udid=$udid" >> "$GITHUB_OUTPUT"))
+    problems << "the ios sim step does not write the udid output"
+  end
+  unit = ios_steps.find { |s| s["run"].to_s.include?("xcodebuild test") }
+  if unit.nil?
+    problems << "the ios job does not run xcodebuild test"
+  else
+    problems << "the ios unit tests do not take UDID from the sim step" unless (unit["env"] || {})["UDID"] == "${{ steps.sim.outputs.udid }}"
+    problems << "the ios unit tests do not target the simulator by id" unless unit["run"].to_s.include?(%q(-destination "platform=iOS Simulator,id=$UDID"))
+  end
   # The release archive is the publish build, which uses no cache
   archive = steps_of.("ios-release-archive")
   problems << "ios-release-archive uses a cache" if archive.any? { |s| s["uses"].to_s =~ %r{\A(actions/cache|Swatinem/rust-cache)@} }
