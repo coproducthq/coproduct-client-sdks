@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prove a staged iOS release works in an app before it can be published. Both
+# Prove a staged iOS release works in an app before it can be published. The
+# release asset is shown to hold the framework the gates test. Both
 # consumer apps build against the staged local package, the device archives
 # are held to what App Store Connect checks, the location product is shown to
 # be the only thing that links CoreLocation, and both apps launch against a
@@ -96,6 +97,19 @@ rm -rf "$SPM_DIR"
 mkdir -p "$(dirname "$SPM_DIR")"
 cp -R "$STAGE/local" "$SPM_DIR"
 echo "using $STAGE/local as $SPM_DIR"
+end
+
+# --- asset matches local -----------------------------------------------------
+# The apps build against local/, but the mirror ships the zip, so the gates
+# only speak for the release when the two hold the same framework
+begin asset-matches-local
+[[ -f "$STAGE/$FW.xcframework.zip" ]] || fail "the stage has no $FW.xcframework.zip"
+mkdir "$WORK/asset"
+unzip -q "$STAGE/$FW.xcframework.zip" -d "$WORK/asset" || fail "$FW.xcframework.zip does not unzip"
+[[ -d "$WORK/asset/$FW.xcframework" ]] || fail "$FW.xcframework.zip holds no $FW.xcframework"
+if ! diff -r "$WORK/asset/$FW.xcframework" "$STAGE/local/$FW.xcframework" >&2; then
+    fail "the $FW.xcframework in $FW.xcframework.zip differs from $STAGE/local/$FW.xcframework"
+fi
 end
 
 # --- consumer parity ---------------------------------------------------------
