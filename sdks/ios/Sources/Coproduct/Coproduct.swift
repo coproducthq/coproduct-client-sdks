@@ -809,16 +809,12 @@ package final class Instances: @unchecked Sendable {
         for (key, value) in UtmStore().utmAttributes() {
             autoAttributes[key] = value
         }
-        // Seed device_location from the last stored fix so a geo-fence can evaluate
-        // from the last known position at launch. Live acquisition starts only when
-        // the host enables location, never here, so no permission prompt appears.
-        // Without registered location support the permission can't be checked,
-        // so the fix is neither restored nor deleted. A denied or restricted
-        // permission deletes it so a user who turned location off stops matching.
-        // A check that misses its deadline skips the restore for this launch and
-        // keeps the fix, so a possibly revoked location is never used and
-        // nothing is lost. With nothing saved there is nothing to check, and no
-        // live source exists yet to save a fix in the meantime
+        // Seed device_location from the last stored fix so a geo-fence evaluates
+        // at launch. The permission check never prompts. Unregistered support or
+        // a missed deadline skips the restore and keeps the fix, and a denied or
+        // restricted permission deletes it. The fix is read once, before the
+        // check, because nothing can save a newer one before the instance is
+        // visible
         let savedLocation = LocationStore().locationAttributes()
         if !savedLocation.isEmpty {
             switch await LocationRegistry.savedLocationPermission() {

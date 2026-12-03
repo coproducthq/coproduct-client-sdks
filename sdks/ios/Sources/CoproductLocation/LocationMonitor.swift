@@ -111,7 +111,7 @@ private func acquireLocationOnce() async -> (Double, Double)? {
 /// publishes `device_location` so a geo-fence re-evaluates. A tick that finds
 /// permission denied or restricted reads no fix and calls `onRevoke` instead,
 /// which deletes the saved fix. The SDK holds no continuous `CLLocationManager`
-/// subscription; it reads one fix per tick on the host's cadence.
+/// subscription, and reads one fix per tick on the host's cadence.
 final class LocationMonitor: LocationSource, @unchecked Sendable {
     /// Interval used when the host enables location without naming one.
     static let defaultInterval: TimeInterval = 120
@@ -142,7 +142,7 @@ final class LocationMonitor: LocationSource, @unchecked Sendable {
     init(
         onFix: @escaping @Sendable (Double, Double) -> Void,
         onRevoke: @escaping @Sendable () -> Void,
-        authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus = currentLocationAuthorizationStatus,
+        authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus,
         requestPermission: @escaping @Sendable () async -> Bool = requestLocationPermissionOnce
     ) {
         self.onFix = onFix

@@ -3,8 +3,7 @@
 The saved location is no longer used after a user turns location off for the
 app. At launch, the SDK restores it only when location support is registered
 and permission is not denied or restricted, and deletes it when permission is
-denied or restricted. Call `registerLocationSupport()` before `initialize` so
-the saved location is restored.
+denied or restricted.
 
 Added the `CoproductLocation` product. GPS geo-fencing moved into it, so apps
 that never use location no longer link CoreLocation. Add the product, import

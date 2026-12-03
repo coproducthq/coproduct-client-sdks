@@ -35,18 +35,18 @@ package enum LocationRegistry {
     nonisolated(unsafe) private static var makeSource: MakeSource?
     nonisolated(unsafe) private static var requestPermission: RequestPermission?
     nonisolated(unsafe) private static var permitsSavedLocation: PermitsSavedLocation?
-    nonisolated(unsafe) private static var _deadlineOverride: TimeInterval?
+    nonisolated(unsafe) private static var savedLocationCheckDeadlineOverride: TimeInterval?
 
     /// Replaces the startup deadline for the saved-location check in tests
     static var savedLocationCheckDeadlineForTesting: TimeInterval? {
         get {
             lock.lock()
             defer { lock.unlock() }
-            return _deadlineOverride
+            return savedLocationCheckDeadlineOverride
         }
         set {
             lock.lock()
-            _deadlineOverride = newValue
+            savedLocationCheckDeadlineOverride = newValue
             lock.unlock()
         }
     }
@@ -81,7 +81,7 @@ package enum LocationRegistry {
         makeSource = nil
         requestPermission = nil
         permitsSavedLocation = nil
-        _deadlineOverride = nil
+        savedLocationCheckDeadlineOverride = nil
     }
 
     static func registeredMakeSource() -> MakeSource? {

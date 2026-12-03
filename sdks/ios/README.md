@@ -758,7 +758,7 @@ Coproduct.registerLocationSupport()
 
 An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, but they run after `initialize`, so call `registerLocationSupport()` before `initialize` too if you want the saved location restored at launch. Without registration, an onboarding location step answers "denied" and the SDK logs the product and the lines to add.
 
-The SDK reads no location at `initialize`, and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
+The SDK takes no GPS reading at `initialize`, and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
 
 The SDK saves the last location it read and restores it at launch, so a geo-fence evaluates before a fresh fix arrives. Call `registerLocationSupport()` before `initialize` so the saved location is restored. When a user turns location off for your app, the SDK stops using their saved location, so they stop matching location-based rules. If they turn it off while your app is running, location targeting stops from the next launch.
 
@@ -793,4 +793,4 @@ The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`
 
 The SDK stores a small amount of state in `UserDefaults`, for its own use only. The manifest declares reason `CA92.1` for it, and the framework's manifest declares file timestamp access with reason `C617.1`. The SDK sets no tracking domains and does not use the advertising identifier.
 
-Location is collected only if you add `CoproductLocation` and call `enableLocation()` or a flow asks for it. The coordinates stay on the device, because geo-fence matching runs there. Add the Location data type to your own privacy answers only when you use that product. When a user turns location off, the SDK deletes the saved location. If the app is running at the time, location targeting stops from the next launch.
+Location is collected only if you add `CoproductLocation` and call `enableLocation()` or a flow asks for it. The coordinates stay on the device, because geo-fence matching runs there. Add the Location data type to your own privacy answers only when you use that product. When a user turns location off, the SDK stops using the saved location and deletes it at the next check. If the app is running at the time, location targeting stops from the next launch.

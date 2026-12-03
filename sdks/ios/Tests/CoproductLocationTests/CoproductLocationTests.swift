@@ -94,7 +94,7 @@ final class CoproductLocationTests: XCTestCase {
     override func setUp() async throws {
         await Coproduct.shutdown()
         Self.clearSnapshotCache()
-        Self.clearSavedFix()
+        LocationStore().clear()
         LocationRegistry.resetForTesting()
         // A long deadline keeps a busy CI machine from timing out the faked
         // status read these tests expect to finish
@@ -104,7 +104,7 @@ final class CoproductLocationTests: XCTestCase {
     override func tearDown() async throws {
         await Coproduct.shutdown()
         Self.clearSnapshotCache()
-        Self.clearSavedFix()
+        LocationStore().clear()
         LocationRegistry.resetForTesting()
     }
 
@@ -213,12 +213,6 @@ final class CoproductLocationTests: XCTestCase {
         !LocationStore().locationAttributes().isEmpty
     }
 
-    private static func clearSavedFix() {
-        UserDefaults.standard.removeObject(forKey: LocationStore.latKey)
-        UserDefaults.standard.removeObject(forKey: LocationStore.lngKey)
-        UserDefaults.standard.removeObject(forKey: LocationStore.hasFixKey)
-    }
-
     // Registers the real monitor and mapping, with only the status read faked
     private func registerLocationSupport(status: CLAuthorizationStatus) {
         Coproduct.registerLocationSupport(authorizationStatus: { status })
@@ -320,13 +314,15 @@ final class CoproductLocationTests: XCTestCase {
     // status faked as undecided the acquirer reads no fix and shows no prompt
     func testMonitorTickDoesNotRevokeWhenNotDetermined() async {
         let revoked = Counter()
+        let fixes = Counter()
         let monitor = LocationMonitor(
-            onFix: { _, _ in },
+            onFix: { _, _ in fixes.increment() },
             onRevoke: { revoked.increment() },
             authorizationStatus: { .notDetermined }
         )
         await monitor.tick()
         XCTAssertEqual(revoked.value, 0)
+        XCTAssertEqual(fixes.value, 0, "the test process has no location permission, so no fix")
         monitor.cancel()
     }
 

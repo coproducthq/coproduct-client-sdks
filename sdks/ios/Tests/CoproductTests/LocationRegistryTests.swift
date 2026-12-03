@@ -136,16 +136,10 @@ final class LocationRegistryTests: XCTestCase {
         }
     }
 
-    private static func clearLocationDefaults() {
-        UserDefaults.standard.removeObject(forKey: LocationStore.latKey)
-        UserDefaults.standard.removeObject(forKey: LocationStore.lngKey)
-        UserDefaults.standard.removeObject(forKey: LocationStore.hasFixKey)
-    }
-
     override func setUp() async throws {
         await Coproduct.shutdown()
         clearCoproductSnapshotCache()
-        Self.clearLocationDefaults()
+        LocationStore().clear()
         LocationRegistry.resetForTesting()
         // A long deadline keeps a busy CI machine from timing out a check that
         // a test expects to finish. Tests of the deadline set their own
@@ -156,7 +150,7 @@ final class LocationRegistryTests: XCTestCase {
     override func tearDown() async throws {
         await Coproduct.shutdown()
         clearCoproductSnapshotCache()
-        Self.clearLocationDefaults()
+        LocationStore().clear()
         LocationRegistry.resetForTesting()
         PermissionBridge.requestPermissionOverrideForTesting = nil
     }
@@ -198,7 +192,6 @@ final class LocationRegistryTests: XCTestCase {
     private final class HeldCheck: @unchecked Sendable {
         private let gate = DispatchSemaphore(value: 0)
         private let result: Bool
-        private let calls = Box(0)
         let finished: XCTestExpectation
 
         init(returns result: Bool, finished: XCTestExpectation) {
@@ -206,18 +199,21 @@ final class LocationRegistryTests: XCTestCase {
             self.finished = finished
         }
 
-        var callCount: Int { calls.value }
-
         func release() {
             gate.signal()
         }
 
         func run() -> Bool {
-            calls.value += 1
             gate.wait()
             finished.fulfill()
             return result
         }
+    }
+
+    // `finished` fires just before the late answer is handed back, so give
+    // that answer time to arrive and be dropped before asserting it did nothing
+    private func settleAfterLateAnswer() async throws {
+        try await Task.sleep(nanoseconds: 300_000_000)
     }
 
     // Reads a flag once the snapshot has landed, proven by the always-on flag,
@@ -463,6 +459,7 @@ final class LocationRegistryTests: XCTestCase {
 
         check.release()
         await fulfillment(of: [check.finished], timeout: 5)
+        try await settleAfterLateAnswer()
         XCTAssertFalse(Coproduct.getBool("near-saved", default: false), "no late restore")
         XCTAssertTrue(hasSavedFix())
     }
@@ -476,6 +473,7 @@ final class LocationRegistryTests: XCTestCase {
         try await initialize(transport: GeoTransport())
         check.release()
         await fulfillment(of: [check.finished], timeout: 5)
+        try await settleAfterLateAnswer()
 
         XCTAssertTrue(hasSavedFix(), "a late denial is not acted on for this launch")
         let restored = try await flagAfterSnapshot("near-saved")
@@ -498,15 +496,15 @@ final class LocationRegistryTests: XCTestCase {
     }
 
     func testThePermissionCheckDoesNotRunWhenNothingIsSaved() async throws {
-        let check = HeldCheck(returns: true, finished: expectation(description: "check finished"))
-        check.finished.isInverted = true
-        check.release()
-        register(SourceFactory(), check: { check.run() })
+        let calls = Box(0)
+        register(SourceFactory(), check: {
+            calls.value += 1
+            return true
+        })
 
         try await initialize(transport: GeoTransport())
 
-        XCTAssertEqual(check.callCount, 0, "no saved fix means nothing to check")
-        await fulfillment(of: [check.finished], timeout: 0.2)
+        XCTAssertEqual(calls.value, 0, "no saved fix means nothing to check")
     }
 
     func testTheLastRegisteredPermissionCheckWins() async throws {
