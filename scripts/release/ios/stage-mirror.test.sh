@@ -85,4 +85,25 @@ if "$STAGE_SCRIPT" "$OUT" "$WORK/badversion" ios-v1.2.3 >/dev/null 2>&1; then
     fail "a monorepo tag was accepted as the version"
 fi
 
+# A notice link to a file the mirror does not ship is refused. The script
+# finds the SDK from its own location, so it runs from a copy of the repo
+# pieces it reads, with one broken link in the MPL notice
+FAKE="$WORK/repo"
+mkdir -p "$FAKE/scripts/release/ios" "$FAKE/sdks/ios/Sources"
+cp "$STAGE_SCRIPT" "$REPO_ROOT/scripts/release/ios/manifest.mjs" "$FAKE/scripts/release/ios/"
+cp "$REPO_ROOT/LICENSE" "$FAKE/"
+(cd "$REPO_ROOT/sdks/ios" && cp -R README.md CHANGELOG.md NOTICE-MPL-SOURCE.md NOTICE-THIRD-PARTY.md \
+    third_party_licenses "$FAKE/sdks/ios/")
+cp -R "$REPO_ROOT/sdks/ios/Sources/Coproduct" "$REPO_ROOT/sdks/ios/Sources/CoproductLocation" \
+    "$FAKE/sdks/ios/Sources/"
+out="$("$FAKE/scripts/release/ios/stage-mirror.sh" "$OUT" "$WORK/fake-good" 1.2.3 2>&1)" \
+    || fail "the copied repo does not stage before the link is broken: $out"
+printf '\nSee [the missing text](third_party_licenses/missing-LICENSE).\n' \
+    >> "$FAKE/sdks/ios/NOTICE-MPL-SOURCE.md"
+if out="$("$FAKE/scripts/release/ios/stage-mirror.sh" "$OUT" "$WORK/fake-broken" 1.2.3 2>&1)"; then
+    fail "a notice link to a file the mirror does not ship was accepted"
+fi
+[[ "$out" == *"NOTICE-MPL-SOURCE.md links to third_party_licenses/missing-LICENSE"* ]] \
+    || fail "the broken notice link was refused for another reason: $out"
+
 echo "stage-mirror.test: PASS"

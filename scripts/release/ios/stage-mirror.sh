@@ -63,6 +63,21 @@ find "$MIRROR" -name '.*' -type f -delete
 leaks="$(grep -rlE 'coproduct-engineering|BACKLOG|docs/superpowers' "$MIRROR" || true)"
 [[ -z "$leaks" ]] || fail "internal references in the mirror tree: $leaks"
 
+# Every relative link in the notices must open a file the mirror ships, since
+# the notices are how the mirror meets its license terms
+for notice in NOTICE-MPL-SOURCE.md NOTICE-THIRD-PARTY.md; do
+    while IFS= read -r target; do
+        case "$target" in
+            *://* | mailto:* | '#'*) continue ;;
+        esac
+        path="${target%%#*}"
+        case "/$path/" in
+            //* | */../*) fail "$notice links outside the mirror: $target" ;;
+        esac
+        [[ -f "$MIRROR/$path" ]] || fail "$notice links to $target, which the mirror does not ship"
+    done < <(grep -oE '\]\([^)[:space:]]+' "$MIRROR/$notice" | sed 's/^](//')
+done
+
 # --- release asset -----------------------------------------------------------
 ZIP="$STAGE/$ASSET"
 ditto -c -k --sequesterRsrc --keepParent "$OUT_DIR/$FW.xcframework" "$ZIP"
