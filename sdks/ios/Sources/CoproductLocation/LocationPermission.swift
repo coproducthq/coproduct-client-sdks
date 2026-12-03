@@ -24,3 +24,23 @@ func locationStatus(_ status: CLAuthorizationStatus) -> String {
     @unknown default: return "denied"
     }
 }
+
+/// Reads the app's current authorization without a delegate or a request, so
+/// it never prompts and needs no run loop. Safe off the main thread
+@Sendable
+func currentLocationAuthorizationStatus() -> CLAuthorizationStatus {
+    CLLocationManager().authorizationStatus
+}
+
+/// The check the core runs at initialize before restoring the saved fix
+func savedLocationCheck(
+    authorizationStatus: @escaping @Sendable () -> CLAuthorizationStatus
+) -> @Sendable () -> Bool {
+    { !revokesSavedLocation(authorizationStatus()) }
+}
+
+/// Denied and restricted mean the user or a policy turned location off.
+/// Undecided keeps the saved fix, since an expired one-time grant reads that way
+func revokesSavedLocation(_ status: CLAuthorizationStatus) -> Bool {
+    status == .denied || status == .restricted
+}
