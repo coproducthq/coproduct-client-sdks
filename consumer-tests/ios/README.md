@@ -17,7 +17,7 @@ This builds the release `coproduct_ffi_uniffiFFI.xcframework` from Rust source w
 - `Package.swift` — the same manifest the mirror ships, declaring the `Coproduct` and `CoproductLocation` libraries, except that the binary target points at the xcframework on disk instead of the release download
 - `coproduct_ffi_uniffiFFI.xcframework` — the dynamic framework a release zips and uploads as its asset
 - `Sources/Coproduct/`, `Sources/CoproductLocation/` — snapshots of the Swift wrapper targets in `sdks/ios/Sources/`
-- `Sources/CoproductFFI/` — the UniFFI-generated bindings from the same build as the framework, in a target that is not a product
+- `Sources/CoproductFFI/` — a separate target holding the UniFFI-generated bindings from the same build as the framework. It is not a product, so apps never import it directly
 
 The fixture is regenerated each time the script runs. `build/` is gitignored.
 
@@ -46,10 +46,39 @@ Run the app on a simulator. The indicator UI should read:
 
 The same `COPRODUCT_IOS_CONSUMER_STATUS` tagged line appears via public `OSLog` and is grep-able from `xcrun simctl spawn <udid> log stream` or Xcode's console.
 
+After the status line, the app asks for the location permission the way an onboarding location step does and logs the answer:
+
+```text
+COPRODUCT_IOS_PERMISSION_STATUS location=denied
+```
+
+This app doesn't link `CoproductLocation`, so the answer is always `denied`.
+
+## Point the app at a local server
+
+With no overrides the app uses a dummy SDK key and the production endpoints. A gate that serves fixtures locally sets these launch environment variables, for example through `SIMCTL_CHILD_` variables on `xcrun simctl launch`:
+
+- `COPRODUCT_SDK_KEY` replaces the dummy key
+- `COPRODUCT_API_BASE_URL` sets `CoproductConfig.apiBaseUrl`
+- `COPRODUCT_ENDPOINT` sets `CoproductConfig.endpoint`
+
+Each app has an `Info.plist` that Xcode merges with its generated one. It sets `NSAppTransportSecurity` → `NSAllowsLocalNetworking` so the app can reach a plain `http://127.0.0.1` server.
+
+## The location twin
+
+`consumer-tests/ios-location/CoproductConsumerIOSLocation/` is a copy of this app that also links the `CoproductLocation` product:
+
+- Bundle Identifier: `app.coproduct.consumer.ios.location`
+- Display Name: `Coproduct consumer (iOS, location)`
+- `NSLocationWhenInUseUsageDescription` is set in its build settings
+- `ContentView.swift` imports `CoproductLocation` and calls `Coproduct.registerLocationSupport()` before `initialize`, as the SDK README tells developers to
+
+It logs the same status lines. With location granted to it (`xcrun simctl privacy <udid> grant location app.coproduct.consumer.ios.location`), it logs `location=granted`. Keep the two apps' `ContentView.swift` files the same apart from those location lines.
+
 ## What this fixture proves, and what it does not
 
-**Proves**: the wrapper Swift compiles cleanly against the binary as packaged, the SwiftPM resolver wires a binary target from a local `.xcframework.zip`, and the Apple loader (`ExternalLibrary.process(iKnowHowToUseIt: true)` equivalent) finds the static Rust library in the consumer app's binary.
+**Proves**: the wrapper Swift compiles cleanly against the binary as packaged, the SwiftPM resolver wires a binary target from a local `.xcframework`, and the app embeds the `coproduct_ffi_uniffiFFI` dynamic framework and loads it at launch.
 
-**Does not yet prove**: the `https://`-URL-plus-checksum binary fetch path that Apple enforces for remote `binaryTarget(url:checksum:)`. The fixture uses `binaryTarget(path:)` against the local zip because Apple rejects `file://` URLs for binary targets. The URL+checksum path is genuinely exercised only once the SDK has a real GitHub release URL; until then, the `.checksum` file produced alongside the zip is informational (it is what the future remote `Package.swift` will reference).
+**Does not prove**: the `https://`-URL-plus-checksum binary fetch path that SwiftPM uses for remote `binaryTarget(url:checksum:)`. The fixture uses `binaryTarget(path:)` against the xcframework on disk because SwiftPM rejects `file://` URLs for binary targets. Only a package resolved from the published mirror exercises the URL and checksum.
 
-This is the same shape as the Flutter consumer-test's `path:`-vs-pub.dev gap, documented in the consumer-tests memo: a known fidelity gap pending the real release-publish workstream.
+This is the same shape as the Flutter consumer test's `path:`-vs-pub.dev gap.
