@@ -1488,6 +1488,35 @@ iOS script tests on Linux. The iOS release PR skips this job, because the
 `iOS release archive` job covers it. `sdk-isolation-check.sh` proves
 an iOS change leaves the React Native and Flutter release setup alone.
 
+#### Crate licenses
+
+`sdks/ios/NOTICE-THIRD-PARTY.md` and `sdks/ios/third_party_licenses/` are
+generated from the crates that link into the framework. The PR checks and the
+release audit them and fail when they drift from a fresh audit, so a PR that
+changes `Cargo.lock`, `core/`, or `ffi/coproduct-ffi-uniffi/` regenerates them:
+
+```bash
+cd scripts/release/flutter
+dart pub get
+dart run bin/license_audit.dart \
+  --manifest-path ffi/coproduct-ffi-uniffi/Cargo.toml \
+  --package-dir sdks/ios \
+  --policy scripts/release/ios/license-policy.json \
+  --targets aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios \
+  --write
+```
+
+Commit what it writes. Two files are kept by hand:
+
+- `scripts/release/ios/license-policy.json` names each `uniffi` crate by
+  version, because the packaged crates ship no license file. When a `uniffi`
+  upgrade changes the version, or adds or drops a `uniffi` crate, update those
+  entries to match before running the audit, or it fails naming the crate.
+- `sdks/ios/NOTICE-MPL-SOURCE.md` lists the MPL-2.0 crates, their version, and
+  a link into `third_party_licenses/`. Update it whenever the policy's
+  `uniffi` entries change. The staging step fails when a link in it names a
+  file the mirror does not ship.
+
 #### The mirror checklist
 
 The mirror is already set up. This is what has to hold, for rebuilding it or
