@@ -9,7 +9,7 @@ the saved location is restored.
 Added the `CoproductLocation` product. GPS geo-fencing moved into it, so apps
 that never use location no longer link CoreLocation. Add the product, import
 `CoproductLocation`, and call `Coproduct.registerLocationSupport()` once at
-launch next to `initialize`. `enableLocation()`, `setLocationUpdateInterval(_:)`,
+launch before `initialize`. `enableLocation()`, `setLocationUpdateInterval(_:)`,
 and `refreshLocation()` now live in `CoproductLocation` and register support
 themselves. Without registration, an onboarding location step answers "denied"
 and the SDK logs the lines to add. `NSLocationWhenInUseUsageDescription` is

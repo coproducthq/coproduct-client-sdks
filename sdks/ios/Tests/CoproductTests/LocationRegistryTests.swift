@@ -147,6 +147,9 @@ final class LocationRegistryTests: XCTestCase {
         clearCoproductSnapshotCache()
         Self.clearLocationDefaults()
         LocationRegistry.resetForTesting()
+        // A long deadline keeps a busy CI machine from timing out a check that
+        // a test expects to finish. Tests of the deadline set their own
+        LocationRegistry.savedLocationCheckDeadlineForTesting = 10
         PermissionBridge.requestPermissionOverrideForTesting = nil
     }
 
@@ -189,9 +192,30 @@ final class LocationRegistryTests: XCTestCase {
         )
     }
 
-    private func sleepingCheck(_ seconds: TimeInterval, returns result: Bool) -> @Sendable () -> Bool {
-        {
-            Thread.sleep(forTimeInterval: seconds)
+    // A permission check that blocks until the test releases it, then
+    // reports that it finished, so a test can hold it past the deadline
+    // without guessing at timings
+    private final class HeldCheck: @unchecked Sendable {
+        private let gate = DispatchSemaphore(value: 0)
+        private let result: Bool
+        private let calls = Box(0)
+        let finished: XCTestExpectation
+
+        init(returns result: Bool, finished: XCTestExpectation) {
+            self.result = result
+            self.finished = finished
+        }
+
+        var callCount: Int { calls.value }
+
+        func release() {
+            gate.signal()
+        }
+
+        func run() -> Bool {
+            calls.value += 1
+            gate.wait()
+            finished.fulfill()
             return result
         }
     }
@@ -422,46 +446,67 @@ final class LocationRegistryTests: XCTestCase {
     }
 
     // A status read that misses the startup deadline neither restores nor
-    // deletes the saved fix, and its late answer is never acted on
+    // deletes the saved fix, and its late answer is never acted on. The check
+    // is held until initialize returns, so returning at all proves the
+    // deadline cut the wait short
     func testASlowPermissionCheckSkipsTheRestoreAndKeepsTheSavedFix() async throws {
         LocationStore().write(lat: 3.5, lng: 4.5)
-        register(SourceFactory(), check: sleepingCheck(1, returns: true))
+        LocationRegistry.savedLocationCheckDeadlineForTesting = 0.1
+        let check = HeldCheck(returns: true, finished: expectation(description: "check finished"))
+        register(SourceFactory(), check: { check.run() })
 
-        let start = Date()
         try await initialize(transport: GeoTransport())
-        let elapsed = Date().timeIntervalSince(start)
 
-        XCTAssertLessThan(elapsed, 0.7, "initialize does not wait out the slow read")
         let restored = try await flagAfterSnapshot("near-saved")
         XCTAssertFalse(restored, "a check that missed the deadline does not restore")
         XCTAssertTrue(hasSavedFix(), "a check that missed the deadline keeps the saved fix")
 
-        // Let the slow read finish, then confirm its answer changed nothing
-        try await Task.sleep(nanoseconds: 1_300_000_000)
+        check.release()
+        await fulfillment(of: [check.finished], timeout: 5)
         XCTAssertFalse(Coproduct.getBool("near-saved", default: false), "no late restore")
         XCTAssertTrue(hasSavedFix())
     }
 
     func testASlowDeniedPermissionCheckDoesNotDeleteTheSavedFix() async throws {
         LocationStore().write(lat: 3.5, lng: 4.5)
-        register(SourceFactory(), check: sleepingCheck(0.5, returns: false))
+        LocationRegistry.savedLocationCheckDeadlineForTesting = 0.1
+        let check = HeldCheck(returns: false, finished: expectation(description: "check finished"))
+        register(SourceFactory(), check: { check.run() })
 
         try await initialize(transport: GeoTransport())
-        try await Task.sleep(nanoseconds: 800_000_000)
+        check.release()
+        await fulfillment(of: [check.finished], timeout: 5)
 
         XCTAssertTrue(hasSavedFix(), "a late denial is not acted on for this launch")
-        XCTAssertFalse(Coproduct.getBool("near-saved", default: false))
+        let restored = try await flagAfterSnapshot("near-saved")
+        XCTAssertFalse(restored)
     }
 
+    // The deadline from setUp is long, so a check released well after the
+    // default deadline still restores
     func testThePermissionCheckDeadlineIsInjectable() async throws {
         LocationStore().write(lat: 3.5, lng: 4.5)
-        LocationRegistry.savedLocationCheckDeadlineForTesting = 2
-        register(SourceFactory(), check: sleepingCheck(0.3, returns: true))
+        let check = HeldCheck(returns: true, finished: expectation(description: "check finished"))
+        register(SourceFactory(), check: { check.run() })
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { check.release() }
 
         try await initialize(transport: GeoTransport())
+        await fulfillment(of: [check.finished], timeout: 5)
 
         let restored = try await flagAfterSnapshot("near-saved")
         XCTAssertTrue(restored, "a read inside the deadline restores as before")
+    }
+
+    func testThePermissionCheckDoesNotRunWhenNothingIsSaved() async throws {
+        let check = HeldCheck(returns: true, finished: expectation(description: "check finished"))
+        check.finished.isInverted = true
+        check.release()
+        register(SourceFactory(), check: { check.run() })
+
+        try await initialize(transport: GeoTransport())
+
+        XCTAssertEqual(check.callCount, 0, "no saved fix means nothing to check")
+        await fulfillment(of: [check.finished], timeout: 0.2)
     }
 
     func testTheLastRegisteredPermissionCheckWins() async throws {

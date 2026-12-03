@@ -96,6 +96,9 @@ final class CoproductLocationTests: XCTestCase {
         Self.clearSnapshotCache()
         Self.clearSavedFix()
         LocationRegistry.resetForTesting()
+        // A long deadline keeps a busy CI machine from timing out the faked
+        // status read these tests expect to finish
+        LocationRegistry.savedLocationCheckDeadlineForTesting = 10
     }
 
     override func tearDown() async throws {

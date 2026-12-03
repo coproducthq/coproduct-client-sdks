@@ -817,18 +817,22 @@ package final class Instances: @unchecked Sendable {
         // permission deletes it so a user who turned location off stops matching.
         // A check that misses its deadline skips the restore for this launch and
         // keeps the fix, so a possibly revoked location is never used and
-        // nothing is lost
-        switch await LocationRegistry.savedLocationPermission() {
-        case .permitted:
-            for (key, value) in LocationStore().locationAttributes() {
-                autoAttributes[key] = value
+        // nothing is lost. With nothing saved there is nothing to check, and no
+        // live source exists yet to save a fix in the meantime
+        let savedLocation = LocationStore().locationAttributes()
+        if !savedLocation.isEmpty {
+            switch await LocationRegistry.savedLocationPermission() {
+            case .permitted:
+                for (key, value) in savedLocation {
+                    autoAttributes[key] = value
+                }
+            case .revoked:
+                LocationStore().clear()
+            case .timedOut:
+                NSLog("[Coproduct] location permission check timed out, launching without the saved location")
+            case .unregistered:
+                break
             }
-        case .revoked:
-            LocationStore().clear()
-        case .timedOut:
-            NSLog("[Coproduct] location permission check timed out, launching without the saved location")
-        case .unregistered:
-            break
         }
         await client.setAutoPopulatedNow(attributes: autoAttributes)
 
