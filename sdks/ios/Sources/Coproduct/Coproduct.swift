@@ -814,16 +814,21 @@ package final class Instances: @unchecked Sendable {
         // the host enables location, never here, so no permission prompt appears.
         // Without registered location support the permission can't be checked,
         // so the fix is neither restored nor deleted. A denied or restricted
-        // permission deletes it so a user who turned location off stops matching
-        if let permitsSavedLocation = LocationRegistry.registeredSavedLocationCheck() {
-            let store = LocationStore()
-            if permitsSavedLocation() {
-                for (key, value) in store.locationAttributes() {
-                    autoAttributes[key] = value
-                }
-            } else {
-                store.clear()
+        // permission deletes it so a user who turned location off stops matching.
+        // A check that misses its deadline skips the restore for this launch and
+        // keeps the fix, so a possibly revoked location is never used and
+        // nothing is lost
+        switch await LocationRegistry.savedLocationPermission() {
+        case .permitted:
+            for (key, value) in LocationStore().locationAttributes() {
+                autoAttributes[key] = value
             }
+        case .revoked:
+            LocationStore().clear()
+        case .timedOut:
+            NSLog("[Coproduct] location permission check timed out, launching without the saved location")
+        case .unregistered:
+            break
         }
         await client.setAutoPopulatedNow(attributes: autoAttributes)
 

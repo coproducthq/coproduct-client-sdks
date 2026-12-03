@@ -35,6 +35,21 @@ package enum LocationRegistry {
     nonisolated(unsafe) private static var makeSource: MakeSource?
     nonisolated(unsafe) private static var requestPermission: RequestPermission?
     nonisolated(unsafe) private static var permitsSavedLocation: PermitsSavedLocation?
+    nonisolated(unsafe) private static var _deadlineOverride: TimeInterval?
+
+    /// Replaces the startup deadline for the saved-location check in tests
+    static var savedLocationCheckDeadlineForTesting: TimeInterval? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _deadlineOverride
+        }
+        set {
+            lock.lock()
+            _deadlineOverride = newValue
+            lock.unlock()
+        }
+    }
 
     /// The last registration wins, so registering the same closures again is
     /// harmless and a test can swap in stubs. `makeSource` runs while the core
@@ -66,6 +81,7 @@ package enum LocationRegistry {
         makeSource = nil
         requestPermission = nil
         permitsSavedLocation = nil
+        _deadlineOverride = nil
     }
 
     static func registeredMakeSource() -> MakeSource? {
@@ -84,5 +100,52 @@ package enum LocationRegistry {
         lock.lock()
         defer { lock.unlock() }
         return permitsSavedLocation
+    }
+
+    /// How long initialize waits for the saved-location check before it
+    /// launches without the saved fix. A normal read takes a few milliseconds.
+    /// Right after the device boots it can take seconds
+    static let savedLocationCheckDeadline: TimeInterval = 0.1
+
+    enum SavedLocationPermission: Equatable {
+        case unregistered
+        case permitted
+        case revoked
+        case timedOut
+    }
+
+    /// Runs the registered check on a background queue and waits up to the
+    /// deadline. A check that misses it keeps running, but its answer is
+    /// dropped, so a slow read can't restore or delete anything later
+    static func savedLocationPermission() async -> SavedLocationPermission {
+        guard let check = registeredSavedLocationCheck() else { return .unregistered }
+        let deadline = savedLocationCheckDeadlineForTesting ?? savedLocationCheckDeadline
+        return await withCheckedContinuation { continuation in
+            let gate = ResumeOnce(continuation)
+            DispatchQueue.global(qos: .userInitiated).async {
+                gate.resume(check() ? .permitted : .revoked)
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + deadline) {
+                gate.resume(.timedOut)
+            }
+        }
+    }
+}
+
+// Resumes a continuation with whichever answer arrives first and ignores the rest
+private final class ResumeOnce<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Value) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }

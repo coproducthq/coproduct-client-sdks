@@ -174,11 +174,26 @@ final class LocationRegistryTests: XCTestCase {
         permission: String = "granted",
         permitsSavedLocation: Bool = true
     ) {
+        register(factory, permission: permission, check: { permitsSavedLocation })
+    }
+
+    private func register(
+        _ factory: SourceFactory,
+        permission: String = "granted",
+        check: @escaping @Sendable () -> Bool
+    ) {
         LocationRegistry.register(
             makeSource: { onFix, onRevoke in factory.make(onFix, onRevoke) },
             requestPermission: { permission },
-            permitsSavedLocation: { permitsSavedLocation }
+            permitsSavedLocation: check
         )
+    }
+
+    private func sleepingCheck(_ seconds: TimeInterval, returns result: Bool) -> @Sendable () -> Bool {
+        {
+            Thread.sleep(forTimeInterval: seconds)
+            return result
+        }
     }
 
     // Reads a flag once the snapshot has landed, proven by the always-on flag,
@@ -404,6 +419,49 @@ final class LocationRegistryTests: XCTestCase {
             Coproduct.getBool("near-saved", default: false),
             "the saved fix never replaces the live one"
         )
+    }
+
+    // A status read that misses the startup deadline neither restores nor
+    // deletes the saved fix, and its late answer is never acted on
+    func testASlowPermissionCheckSkipsTheRestoreAndKeepsTheSavedFix() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        register(SourceFactory(), check: sleepingCheck(1, returns: true))
+
+        let start = Date()
+        try await initialize(transport: GeoTransport())
+        let elapsed = Date().timeIntervalSince(start)
+
+        XCTAssertLessThan(elapsed, 0.7, "initialize does not wait out the slow read")
+        let restored = try await flagAfterSnapshot("near-saved")
+        XCTAssertFalse(restored, "a check that missed the deadline does not restore")
+        XCTAssertTrue(hasSavedFix(), "a check that missed the deadline keeps the saved fix")
+
+        // Let the slow read finish, then confirm its answer changed nothing
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+        XCTAssertFalse(Coproduct.getBool("near-saved", default: false), "no late restore")
+        XCTAssertTrue(hasSavedFix())
+    }
+
+    func testASlowDeniedPermissionCheckDoesNotDeleteTheSavedFix() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        register(SourceFactory(), check: sleepingCheck(0.5, returns: false))
+
+        try await initialize(transport: GeoTransport())
+        try await Task.sleep(nanoseconds: 800_000_000)
+
+        XCTAssertTrue(hasSavedFix(), "a late denial is not acted on for this launch")
+        XCTAssertFalse(Coproduct.getBool("near-saved", default: false))
+    }
+
+    func testThePermissionCheckDeadlineIsInjectable() async throws {
+        LocationStore().write(lat: 3.5, lng: 4.5)
+        LocationRegistry.savedLocationCheckDeadlineForTesting = 2
+        register(SourceFactory(), check: sleepingCheck(0.3, returns: true))
+
+        try await initialize(transport: GeoTransport())
+
+        let restored = try await flagAfterSnapshot("near-saved")
+        XCTAssertTrue(restored, "a read inside the deadline restores as before")
     }
 
     func testTheLastRegisteredPermissionCheckWins() async throws {
