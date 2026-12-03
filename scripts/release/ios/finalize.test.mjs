@@ -134,7 +134,11 @@ function cli(base, env = {}) {
 }
 
 const actions = (r) => r.stdout.split('\n').filter((line) => line.startsWith('action='));
-const warned = (r) => /^::warning::/m.test(r.stdout);
+// The workflow appends stdout to GITHUB_OUTPUT, which rejects any line that
+// is not key=value, so a warning goes to stderr, where the runner still reads
+// workflow commands
+const warned = (r) =>
+  /^::warning::/m.test(r.stderr) && r.stdout.split('\n').filter(Boolean).every((line) => line.startsWith('action='));
 
 test('cli prints mark-not-published after three spaced 404 answers', async () => {
   await withApi([NOT_FOUND], async (base, seen) => {

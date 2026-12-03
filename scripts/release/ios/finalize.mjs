@@ -58,7 +58,9 @@ const checkMs = () => Number(process.env.FINALIZE_CHECK_MS ?? 20000);
 
 // Values can carry newlines, and each output line is read as key=value
 const clean = (text) => String(text).replace(/[\x00-\x1f\x7f]/g, ' ');
-const warn = (text) => console.log(`::warning::${clean(text)}`);
+// The workflow appends stdout to GITHUB_OUTPUT, which takes only key=value
+// lines, and the runner reads workflow commands from stderr as well
+const warn = (text) => console.error(`::warning::${clean(text)}`);
 
 function parseNeeds(raw) {
   try {
