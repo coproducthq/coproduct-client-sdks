@@ -257,9 +257,9 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # Attests the asset, then publishes the stage to the mirror. The only token
-  # in this workflow that can write to the mirror exists here, minted right
-  # before the step that uses it
+  # Checks the stage would publish, attests the asset, then publishes the
+  # stage to the mirror. The only token in this workflow that can write to the
+  # mirror exists here, minted right before the steps that use it
   #
   # The release environment also admits main, where a dispatch can name any
   # pushed commit as its ref, and that commit's own scripts decide the mode.
@@ -294,11 +294,6 @@ jobs:
           STAGE_SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           scripts/release/ios/handoff.sh unpack "$RUNNER_TEMP/handoff/ios-stage.tar" "$STAGE_SHA256" "$RUNNER_TEMP/release"
-      # Lets anyone check a downloaded asset came from this workflow with
-      # gh attestation verify <zip> --repo coproducthq/coproduct-client-sdks
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/stage/coproduct_ffi_uniffiFFI.xcframework.zip
       - id: token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -308,6 +303,39 @@ jobs:
           repositories: coproduct-ios-sdk
           permission-contents: write
           permission-administration: read
+      # Runs every refusal publish-mirror.sh makes before its first write, and
+      # writes nothing, so a stage the publish would refuse is never attested
+      - name: Check the stage would publish
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SOURCE_COMMIT: ${{ needs.resolve.outputs.sha }}
+          VERSION: ${{ needs.mode.outputs.version }}
+        shell: bash
+        run: |
+          trap 'echo "step time: ${SECONDS}s"' EXIT
+          if scripts/release/ios/publish-mirror.sh --check-only "$RUNNER_TEMP/release/stage" "$VERSION"; then
+            exit 0
+          else
+            rc=$?
+          fi
+          case "$rc" in
+            4) why="the staged release is not version $VERSION, or holds an unsafe path" ;;
+            5) why="immutable releases is off on the mirror" ;;
+            *)
+              echo "::error::publish-mirror.sh --check-only failed with exit $rc, so nothing was attested or published. Re-running this job runs the check again"
+              exit 1
+              ;;
+          esac
+          echo "::error::publish-mirror.sh --check-only refused with exit $rc because $why, so nothing was attested or published. Follow the iOS bad-version runbook in DEVELOPMENT.md"
+          exit "$rc"
+      # Lets anyone check a downloaded asset came from this workflow's run on
+      # its release tag with
+      # gh attestation verify <zip> --repo coproducthq/coproduct-client-sdks
+      #   --signer-workflow coproducthq/coproduct-client-sdks/.github/workflows/publish-ios.yml
+      #   --source-ref refs/tags/ios-vX.Y.Z
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/stage/coproduct_ffi_uniffiFFI.xcframework.zip
       # publish-mirror.sh checks everything that could refuse before its first
       # write, and a re-run after a partial failure finishes the same release,
       # so a transient failure is retried. A refusal needs a person
@@ -332,10 +360,11 @@ jobs:
               0)
                 break
                 ;;
-              3 | 4 | 5)
+              2 | 3 | 4 | 5)
                 case "$rc" in
+                  2) why="it was called with arguments it does not accept" ;;
                   3) why="the mirror already holds $VERSION with a different asset, or a $VERSION tag with no release" ;;
-                  4) why="the staged release is not version $VERSION" ;;
+                  4) why="the staged release is not version $VERSION, or holds an unsafe path" ;;
                   5) why="immutable releases is off on the mirror" ;;
                 esac
                 echo "::error::publish-mirror.sh refused with exit $rc because $why. A retry can't fix that, so nothing more was published. Follow the iOS bad-version runbook in DEVELOPMENT.md"

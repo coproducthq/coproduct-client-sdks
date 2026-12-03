@@ -1423,8 +1423,17 @@ with plain `X.Y.Z` tags. The mirror holds the Swift sources and a `Package.swift
 whose binary target points at the release asset. It gets one commit per release,
 and each commit carries `Source-Commit` and `Source-Tag` trailers naming the
 monorepo commit and its `ios-vX.Y.Z` tag. The release asset is
-`coproduct_ffi_uniffiFFI.xcframework.zip`, built from Rust and attested, so
-`gh attestation verify <zip> --repo coproducthq/coproduct-client-sdks` checks it.
+`coproduct_ffi_uniffiFFI.xcframework.zip`, built from Rust and attested by the
+`Publish iOS` run on its release tag. This checks a downloaded asset came from
+that workflow on that tag:
+
+```bash
+gh attestation verify coproduct_ffi_uniffiFFI.xcframework.zip \
+  --repo coproducthq/coproduct-client-sdks \
+  --signer-workflow coproducthq/coproduct-client-sdks/.github/workflows/publish-ios.yml \
+  --source-ref refs/tags/ios-vX.Y.Z
+```
+
 The package has two products, `Coproduct` and `CoproductLocation`. Issues and
 pull requests go to this repository, never the mirror. The framework links
 `uniffi`, which is MPL-2.0, and `sdks/ios/NOTICE-MPL-SOURCE.md` says where its
@@ -1454,8 +1463,10 @@ The run title says which it is, and the `mode` job says why.
    that changes the pipeline, and the iOS release PR, runs the same script in the
    `iOS release archive` job.
 2. **Publish to the mirror** unpacks the stage, checks its SHA-256 against the
-   build job's, attests the asset, and runs `publish-mirror.sh` with a token the
-   job mints right then.
+   build job's, and mints the mirror token. It runs `publish-mirror.sh
+   --check-only`, which makes every refusal the publish would make and writes
+   nothing, so a stage the publish would refuse is never attested. It then
+   attests the asset and runs `publish-mirror.sh`.
 3. **Confirm** has a fresh app resolve the mirror at exactly this version,
    download the asset from GitHub, build, and reach a ready SDK on a simulator.
 4. **Publish the GitHub release** turns the monorepo's draft release into the
@@ -1536,8 +1547,9 @@ reason:
 | Exit | Meaning | What to do |
 |---|---|---|
 | 0 | Published, or the mirror already holds this version with exactly this asset | Nothing. A re-run of a finished release prints `already-published` and carries on to the confirm job |
+| 2 | The script was called with arguments it does not accept | Nothing was written. A retry can't help, so fix the workflow on `main` and release the next patch |
 | 3 | The mirror holds this version with a different asset, more than one published release of it, or a tag of this version with no published release | Don't retry, and don't touch the tag. Find out where the release or tag came from. Either way the version is spent, so fix the cause and ship the next patch |
-| 4 | The stage is not this version: the zip's checksum, `Package.swift`, or a framework's `CFBundleShortVersionString` disagrees with the tag | Nothing was written. The tag, `SDKVersion.swift`, and the built version must agree. Fix the cause on `main` and release the next patch, since the tag can't move |
+| 4 | The stage is not this version: the zip's checksum, `Package.swift`, or a framework's `CFBundleShortVersionString` disagrees with the tag. Or the stage holds an unsafe path: a hidden path such as `.git` in the mirror tree, or a symlink, absolute path, or `..` in the zip | Nothing was written. The tag, `SDKVersion.swift`, and the built version must agree. Fix the cause on `main` and release the next patch, since the tag can't move |
 | 5 | Immutable releases is off on the mirror, or the token can't read the setting | Nothing was written. Turn the setting on in the mirror's settings, check the App has Administration read, and re-run the failed jobs |
 | anything else | A step failed, and a retry may succeed | Re-run the failed jobs. The log names the step |
 

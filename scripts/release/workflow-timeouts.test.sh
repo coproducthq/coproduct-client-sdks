@@ -634,15 +634,34 @@ elif ! ios=$(ruby -ryaml -e '
   unpack_at = pub_steps.index { |s| s["run"].to_s.include?("handoff.sh unpack") }
   attest_at = pub_steps.index { |s| s["uses"].to_s.start_with?("actions/attest@") }
   token_at = pub_steps.index { |s| s["uses"].to_s.start_with?("actions/create-github-app-token@") }
-  mirror_at = pub_steps.index { |s| s["run"].to_s.include?("scripts/release/ios/publish-mirror.sh") }
+  # A stage the publish would refuse is never attested, so a check-only run
+  # of publish-mirror.sh sits between the token and the attestation
+  check_at = pub_steps.index { |s| s["run"].to_s.include?("scripts/release/ios/publish-mirror.sh --check-only") }
+  mirror_at = pub_steps.index { |s| s["run"].to_s.include?("scripts/release/ios/publish-mirror.sh") && !s["run"].to_s.include?("--check-only") }
+  if check_at.nil?
+    problems << "publish does not run publish-mirror.sh --check-only before the attestation"
+  else
+    s = pub_steps[check_at]
+    e = s["env"] || {}
+    run = s["run"].to_s
+    problems << "the mirror check does not read the unpacked stage" unless run.include?(%q{publish-mirror.sh --check-only "$RUNNER_TEMP/release/stage" "$VERSION"})
+    problems << "the mirror check VERSION is not needs.mode.outputs.version" unless e["VERSION"] == "${{ needs.mode.outputs.version }}"
+    problems << "the mirror check SOURCE_COMMIT is not needs.resolve.outputs.sha" unless e["SOURCE_COMMIT"] == "${{ needs.resolve.outputs.sha }}"
+    problems << "the mirror check GH_TOKEN is not the token step output" unless token_at && pub_steps[token_at]["id"] && e["GH_TOKEN"] == "${{ steps.#{pub_steps[token_at]["id"]}.outputs.token }}"
+    problems << "the mirror check does not use shell: bash" unless s["shell"] == "bash"
+    problems << "the mirror check does not name the runbook" unless run.include?("iOS bad-version runbook in DEVELOPMENT.md")
+  end
   if attest_at.nil?
     problems << "publish does not attest the zip with actions/attest"
   else
     sp = (pub_steps[attest_at]["with"] || {})["subject-path"]
     problems << "the attestation subject is not the unpacked zip: #{sp}" unless sp == "${{ runner.temp }}/release/stage/coproduct_ffi_uniffiFFI.xcframework.zip"
     problems << "the attestation does not come after the unpack" unless unpack_at && unpack_at < attest_at
-    problems << "the attestation does not come before the mirror publish" unless mirror_at && attest_at < mirror_at
+    problems << "the attestation does not come right after the mirror check" unless check_at && attest_at == check_at + 1
+    problems << "the attestation does not come right before the mirror publish" unless mirror_at && mirror_at == attest_at + 1
   end
+  problems << "the mirror token is not minted right before the mirror check" unless token_at && check_at && token_at == check_at - 1
+  problems << "the mirror token is not minted after the unpack" unless token_at && unpack_at && unpack_at < token_at
   if mirror_at.nil?
     problems << "publish does not run publish-mirror.sh"
   else
@@ -652,10 +671,9 @@ elif ! ios=$(ruby -ryaml -e '
     problems << "the mirror publish VERSION is not needs.mode.outputs.version" unless e["VERSION"] == "${{ needs.mode.outputs.version }}"
     problems << "the mirror publish SOURCE_COMMIT is not needs.resolve.outputs.sha" unless e["SOURCE_COMMIT"] == "${{ needs.resolve.outputs.sha }}"
     problems << "the mirror publish GH_TOKEN is not the token step output" unless token_at && pub_steps[token_at]["id"] && e["GH_TOKEN"] == "${{ steps.#{pub_steps[token_at]["id"]}.outputs.token }}"
-    problems << "the mirror token is not minted right before the mirror publish" unless token_at && token_at == mirror_at - 1
     problems << "the mirror publish does not use shell: bash" unless s["shell"] == "bash"
     problems << "the mirror publish does not read the unpacked stage" unless run.include?(%q{publish-mirror.sh "$RUNNER_TEMP/release/stage" "$VERSION"})
-    problems << "the mirror publish does not stop retrying on exit 3, 4, or 5" unless run =~ /^\s*3\s*\|\s*4\s*\|\s*5\)/
+    problems << "the mirror publish does not stop retrying on exit 2, 3, 4, or 5" unless run =~ /^\s*2\s*\|\s*3\s*\|\s*4\s*\|\s*5\)/
     problems << "the mirror publish does not try 3 times, 15 seconds apart" unless run.include?("seq 1 3") && run.include?("sleep 15")
     problems << "the mirror publish does not name the runbook" unless run.include?("iOS bad-version runbook in DEVELOPMENT.md")
     problems << "the mirror publish does not give already-published a notice" unless run.include?("::notice") && run.include?("already-published")
