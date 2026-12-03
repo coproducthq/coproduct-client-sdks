@@ -1479,9 +1479,13 @@ commit with the asset, reads the asset back, and only then publishes the draft.
 Publishing the release is what creates the tag, and with immutable releases on,
 GitHub then locks that tag and asset.
 
-The `iOS SDK` job in the PR checks runs the script tests, the simulator unit
-tests through the `Coproduct-Package` scheme, and `privacy-check.sh`, which holds
-the privacy manifests to the facts they declare. `sdk-isolation-check.sh` proves
+The `iOS SDK` job in the PR checks runs the script tests that need macOS and
+`privacy-check.sh`, which holds the privacy manifests to the facts they declare.
+When the package's sources, tests, `Package.swift`, or the Rust it is built from
+change, it also builds the simulator xcframework and runs the unit tests through
+the `Coproduct-Package` scheme. The `Release tooling tests` job runs the other
+iOS script tests on Linux. The iOS release PR skips this job, because the
+`iOS release archive` job covers it. `sdk-isolation-check.sh` proves
 an iOS change leaves the React Native and Flutter release setup alone.
 
 #### The mirror checklist

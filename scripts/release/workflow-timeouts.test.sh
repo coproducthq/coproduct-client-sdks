@@ -1037,7 +1037,80 @@ if ! pcout=$(ruby -ryaml -e '
       problems << "a #{name} run script contains ${{ }}: #{s["name"] || s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
     end
   end
-  problems << "ios runs unless select says ios changed" unless (jobs["ios"] || {})["if"].to_s.include?("needs.select.outputs.ios == #{q}true#{q}")
+  # The archive job covers the iOS release PR, so the ios job skips it
+  want_ios_if = "needs.select.outputs.ios == #{q}true#{q} && github.head_ref != #{q}release-please--branches--main--components--ios#{q}"
+  problems << "ios if is not exactly #{want_ios_if}: #{(jobs["ios"] || {})["if"]}" unless (jobs["ios"] || {})["if"].to_s.strip == want_ios_if
+
+  # The selection patterns are read out of the pick script and run against
+  # sample paths, so a pattern that drifts fails here by behavior
+  pick_steps = steps_of.("select")
+  pick = pick_steps.find { |s| s["id"] == "pick" } || {}
+  pick_run = pick["run"].to_s
+  problems << "select does not output ios_sdk from the pick step" unless ((jobs["select"] || {})["outputs"] || {})["ios_sdk"] == "${{ steps.pick.outputs.ios_sdk }}"
+  problems << "the pick step does not write ios_sdk" unless pick_run.include?(%q{echo "ios_sdk=$ios_sdk"})
+  pattern_of = ->(marker) do
+    line = pick_run.lines.find { |l| l.include?(marker) }
+    line && line[/grep -qE \x27([^\x27]+)\x27/, 1]
+  end
+  sdk_re = pattern_of.("then ios_sdk=true")
+  want_sdk_re = %q{^(sdks/ios/(Sources|Tests)/|sdks/ios/Package\.swift$|core/|ffi/coproduct-ffi-uniffi/|Cargo\.(lock|toml)$|rust-toolchain\.toml$|scripts/package/ios-build-xcframework\.sh$)}
+  problems << "the ios_sdk pattern is not exactly #{want_sdk_re}: #{sdk_re}" unless sdk_re == want_sdk_re
+  pipe_re = pattern_of.("then ios_pipeline=true")
+  pipe_line = pick_run.lines.find { |l| l.include?("then ios_pipeline=true") }.to_s
+  filter_line = pick_run.lines.find { |l| l =~ /^\s*pipeline_changed=/ }.to_s
+  filter_re = filter_line[/grep -vE \x27([^\x27]+)\x27/, 1]
+  if pipe_re.nil? || filter_re.nil?
+    problems << "the ios_pipeline pattern or its test and docs filter is missing"
+  else
+    problems << "ios_pipeline is not read from the filtered list" unless pipe_line.include?(%q{"$pipeline_changed"})
+    picks = ->(path) { path !~ Regexp.new(filter_re) && path =~ Regexp.new(pipe_re) ? true : false }
+    {
+      "scripts/release/ios/gates.sh" => true,
+      "scripts/package/ios-release-xcframework.sh" => true,
+      "scripts/package/ios-spm-fixture.sh" => true,
+      "consumer-tests/ios/CoproductConsumerIOS/x.swift" => true,
+      "sdks/ios/Package.swift" => true,
+      "sdks/ios/Framework/Info.plist" => true,
+      "scripts/package/ios-build-xcframework.sh" => false,
+      "scripts/acceptance/fixture.dart" => false,
+      ".github/workflows/publish-ios.yml" => false,
+      "scripts/release/ios/gates.test.sh" => false,
+      "scripts/release/ios/manifest.test.mjs" => false,
+      "scripts/release/ios/README.md" => false,
+      "sdks/ios/Framework/README.md" => false,
+    }.each do |path, want|
+      problems << "ios_pipeline #{want ? "does not pick" : "picks"} #{path}" unless picks.(path) == want
+    end
+  end
+
+  # Only the SDK steps wait on ios_sdk, so a script or manifest change skips
+  # the Rust build and the simulator
+  sdk_if = "needs.select.outputs.ios_sdk == #{q}true#{q}"
+  ios_all = steps_of.("ios")
+  {
+    "rustup toolchain install" => ->(s) { s["run"].to_s.include?("rustup toolchain install") },
+    "the rust cache" => ->(s) { s["uses"].to_s.start_with?("Swatinem/rust-cache@") },
+    "the xcframework build" => ->(s) { s["run"].to_s.include?("scripts/package/ios-build-xcframework.sh") },
+    "the simulator boot" => ->(s) { s["run"].to_s.include?("boot-sim.sh --no-wait") },
+    "the simulator wait" => ->(s) { s["id"] == "sim" },
+    "xcodebuild test" => ->(s) { s["run"].to_s.include?("xcodebuild test") },
+  }.each do |label, match|
+    st = ios_all.find(&match)
+    problems << "the ios job has no step for #{label}" if st.nil?
+    problems << "the ios step for #{label} is not gated on exactly #{sdk_if}: #{st && st["if"]}" if st && st["if"].to_s.strip != sdk_if
+  end
+  tests = ios_all.find { |s| s["run"].to_s.include?("release script tests") || s["name"].to_s.include?("release script tests") }
+  priv = ios_all.find { |s| s["run"].to_s.include?("scripts/release/ios/privacy-check.sh") }
+  problems << "the ios privacy check is gated on ios_sdk" if priv.nil? || priv["if"].to_s.include?("ios_sdk")
+  if tests.nil?
+    problems << "the ios job does not run the macOS-only release script tests"
+  else
+    problems << "the ios script tests are gated on ios_sdk" if tests["if"].to_s.include?("ios_sdk")
+    trun = tests["run"].to_s
+    want_loop = "for t in confirm stage-mirror privacy-check; do"
+    problems << "the ios script tests do not loop over exactly confirm, stage-mirror, and privacy-check" unless trun.include?(want_loop) && trun.include?(%q{scripts/release/ios/$t.test.sh})
+    problems << "the ios script tests run a test test-all.sh already runs" if trun =~ /handoff|publish-mirror|\*\.test\.sh/
+  end
   # The unit tests run on the simulator the wait step booted, named by UDID
   ios_steps = steps_of.("ios")
   sim = ios_steps.find { |s| s["id"] == "sim" }
