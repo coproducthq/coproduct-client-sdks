@@ -4,9 +4,12 @@
 # before the first write, and a re-run after any partial failure either
 # finishes the same release or stops without moving anything
 #
-# Usage: publish-mirror.sh <stage-dir> <version>
-#   <stage-dir> is what stage-mirror.sh wrote
-#   <version>   the plain X.Y.Z the mirror tags
+# Usage: publish-mirror.sh [--check-only] <stage-dir> <version>
+#   <stage-dir>   is what stage-mirror.sh wrote
+#   <version>     the plain X.Y.Z the mirror tags
+#   --check-only  runs the stage checks and the immutable releases check,
+#                 then exits 0 without writing anything, so a caller can
+#                 attest the asset only once the stage is known to publish
 #
 # Environment:
 #   GH_TOKEN       an App token for the mirror with contents write and
@@ -14,19 +17,25 @@
 #   SOURCE_COMMIT  the monorepo commit the release was built from
 #   RUNNER_TEMP    where the mirror is cloned, default TMPDIR
 #
-# Exit codes, where 3, 4, and 5 need a person and a retry can't help:
+# Exit codes, where 2, 3, 4, and 5 need a person and a retry can't help:
 #   0  published, or already published with the same asset
 #   1  a step failed, and a re-run may succeed
 #   2  usage
 #   3  the mirror already holds X.Y.Z with another asset, or a stray X.Y.Z tag
-#   4  the stage is not version X.Y.Z
+#   4  the stage is not version X.Y.Z, or holds an unsafe path
 #   5  immutable releases is off on the mirror
 #
 # On success stdout carries mirror-commit=, release-url=, then published or
-# already-published, and last COPRODUCT_IOS_PUBLISH_STATUS pass=true
+# already-published, and last COPRODUCT_IOS_PUBLISH_STATUS pass=true. With
+# --check-only it carries only COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true
 set -euo pipefail
 
-usage="usage: $0 <stage-dir> <version>"
+usage="usage: $0 [--check-only] <stage-dir> <version>"
+CHECK_ONLY=false
+if [[ "${1:-}" == --check-only ]]; then
+    CHECK_ONLY=true
+    shift
+fi
 STAGE="${1:?$usage}"
 VERSION="${2:?$usage}"
 : "${GH_TOKEN:?must be an App token for the mirror}"
@@ -70,11 +79,49 @@ sha256() {
 for need in "$STAGE/mirror/Package.swift" "$ZIP" "$STAGE/checksum"; do
     [[ -f "$need" ]] || refuse 4 "the stage has no $need"
 done
+
+# The mirror tree is copied over the clone, so a .git in it would replace the
+# clone's own. No staged part starts with a dot, so any such path is refused
+if [[ -e "$STAGE/mirror/.git" || -L "$STAGE/mirror/.git" ]]; then
+    refuse 4 "the staged mirror holds mirror/.git"
+fi
+hidden="$(find "$STAGE/mirror" -mindepth 1 -name '.*' -print)" || refuse 4 "could not list the staged mirror"
+if [[ -n "$hidden" ]]; then
+    refuse 4 "the staged mirror holds a hidden path component:
+$(printf '%s\n' "$hidden" | sed "s|^$STAGE/|  |")"
+fi
 CHECKSUM="$(tr -d '[:space:]' < "$STAGE/checksum")"
 [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || refuse 4 "the stage checksum is '$CHECKSUM'"
 [[ "$(sha256 "$ZIP")" == "$CHECKSUM" ]] || refuse 4 "the staged zip's SHA-256 is not the stage checksum $CHECKSUM"
 node "$MANIFEST" check "$STAGE/mirror/Package.swift" --version "$VERSION" --zip "$ZIP" \
     || refuse 4 "the staged Package.swift is not the manifest for $VERSION and this zip"
+
+# Unzipping is what a hostile entry exploits, so the listing is read first.
+# The long listing gives each entry's type and the short one its name, in the
+# same order, between the long listing's two header lines and its totals line
+zip_names="$(LC_ALL=C unzip -Z1 "$ZIP")" || refuse 4 "the staged zip can't be listed"
+zip_long="$(LC_ALL=C unzip -Zs "$ZIP" | sed '1,2d;$d')" || refuse 4 "the staged zip can't be listed"
+[[ "$(printf '%s\n' "$zip_names" | wc -l)" -eq "$(printf '%s\n' "$zip_long" | wc -l)" ]] \
+    || refuse 4 "the long and short listings of the staged zip disagree on the entry count"
+zip_problems=""
+while IFS= read -r long <&3 && IFS= read -r name <&4; do
+    case "${long:0:1}" in
+        -|d) ;;
+        l) zip_problems="$zip_problems
+  $name: symlink" ;;
+        *) zip_problems="$zip_problems
+  $name: not a plain file or directory" ;;
+    esac
+    case "$name" in
+        /*) zip_problems="$zip_problems
+  $name: absolute path" ;;
+    esac
+    case "/$name/" in
+        */../*) zip_problems="$zip_problems
+  $name: parent directory reference" ;;
+    esac
+done 3<<<"$zip_long" 4<<<"$zip_names"
+[[ -z "$zip_problems" ]] || refuse 4 "the staged zip holds unsafe entries:$zip_problems"
 
 # The release build writes each framework's Info.plist as XML, so a plain
 # text match reads the version on any platform
@@ -107,6 +154,12 @@ fi
 jq -e 'type == "object"' <<<"$immutable" >/dev/null 2>&1 || fail "the immutable releases answer is not an object: $immutable"
 [[ "$(jq -r '.enabled == true' <<<"$immutable")" == true ]] \
     || refuse 5 "immutable releases is off on $REPO, so a published tag could still move"
+
+if [[ "$CHECK_ONLY" == true ]]; then
+    say "check only: the stage and the mirror's settings pass, and nothing was written"
+    echo "COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"
+    exit 0
+fi
 
 # --- 2. an existing published release ----------------------------------------
 # The list includes drafts, which GET /releases/tags/{tag} never returns

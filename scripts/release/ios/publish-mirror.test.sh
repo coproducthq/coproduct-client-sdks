@@ -6,7 +6,7 @@
 # the bare repository logs each push into the same call log as gh, so the log
 # holds the whole order
 #
-# Portable to Linux and macOS. Needs git, jq, node, zip, and unzip
+# Portable to Linux and macOS. Needs git, jq, node, python3, zip, and unzip
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -26,7 +26,7 @@ trap 'rm -rf "$T"' EXIT
 ok() { printf '  ok   %s\n' "$1"; }
 bad() { printf '  FAIL %s\n' "$1"; fail=1; }
 
-for tool in git jq node zip unzip; do
+for tool in git jq node python3 zip unzip; do
     command -v "$tool" >/dev/null || { echo "publish-mirror.test: $tool is required" >&2; exit 1; }
 done
 [[ -x "$PUBLISH" ]] || { echo "publish-mirror.test: $PUBLISH is missing or not executable" >&2; exit 1; }
@@ -196,6 +196,26 @@ PLIST
     rm -rf "$dir/fw"
 }
 
+# hostile_zip <stage> <kind> adds one unsafe entry to the staged zip, then
+# rewrites the checksum and the manifest to match, so the entry is the only
+# thing wrong with the stage. A symlink comes from zip itself, and the names
+# zip refuses to write come from python's zipfile
+hostile_zip() {
+    local dir="$1" kind="$2"
+    case "$kind" in
+        symlink)
+            mkdir "$dir/unz"
+            (cd "$dir/unz" && unzip -q "$dir/$ASSET" && ln -s /etc/hosts "$FW.xcframework/escape" \
+                && rm "$dir/$ASSET" && zip -qryX "$dir/$ASSET" "$FW.xcframework")
+            rm -rf "$dir/unz" ;;
+        absolute) python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "a").writestr("/abs", "x\n")' "$dir/$ASSET" ;;
+        parent) python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "a").writestr(sys.argv[2], "x\n")' \
+            "$dir/$ASSET" "$FW.xcframework/../../escaped" ;;
+    esac
+    sha_of "$dir/$ASSET" > "$dir/checksum"
+    node "$MANIFEST" render --version 1.0.0 --checksum "$(cat "$dir/checksum")" > "$dir/mirror/Package.swift"
+}
+
 # --- cases -------------------------------------------------------------------
 # new_case <name> [seed] sets C, BARE, STATE, and STAGE. seed is "main" for a
 # mirror that already holds one release on main, or "empty" for a mirror with
@@ -230,7 +250,8 @@ HOOK
 }
 
 # publish <version> [source commit] runs the script against the case and
-# leaves its output in OUT and its status in STATUS. It runs from a directory
+# leaves its output in OUT and its status in STATUS. CHECK_ONLY=1 passes
+# --check-only. It runs from a directory
 # whose .git leads nowhere, so no git call can lean on the caller's repository
 publish() {
     mkdir -p "$C/cwd"
@@ -245,7 +266,7 @@ publish() {
         GIT_CONFIG_COUNT=1 \
         GIT_CONFIG_KEY_0="url.file://$BARE.insteadOf" \
         GIT_CONFIG_VALUE_0="$MIRROR_URL" \
-        bash "$PUBLISH" "$STAGE" "$1" 2>&1)"
+        bash "$PUBLISH" ${CHECK_ONLY:+--check-only} "$STAGE" "$1" 2>&1)"
     STATUS=$?
 }
 
@@ -300,6 +321,32 @@ else
     bad "a first publish exited $STATUS: $OUT"
 fi
 
+# --- the check-only mode -----------------------------------------------------
+new_case check-only
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 0 && "$(calls)" == immutable && "$OUT" == *"COPRODUCT_IOS_PUBLISH_CHECK_STATUS pass=true"* \
+    && "$OUT" != *"COPRODUCT_IOS_PUBLISH_STATUS"* ]] && unchanged \
+    && ok "--check-only passes a good stage after the immutable check alone, with no writes" \
+    || bad "--check-only on a good stage exited $STATUS with calls [$(calls)]: $OUT"
+
+new_case check-only-immutable-off
+echo '{"enabled": false, "enforced_by_owner": false}' > "$STATE/immutable.json"
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 5 && "$(calls)" == immutable ]] && unchanged \
+    && ok "--check-only refuses when immutable releases is off: exit 5, no writes" \
+    || bad "--check-only with immutable releases off exited $STATUS with calls [$(calls)]"
+
+new_case check-only-dotgit
+mkdir -p "$STAGE/mirror/.git"
+echo '[core]' > "$STAGE/mirror/.git/config"
+snapshot
+CHECK_ONLY=1 publish 1.0.0
+[[ "$STATUS" -eq 4 && -z "$(calls)" ]] && unchanged \
+    && ok "--check-only refuses a staged mirror/.git: exit 4, before any gh call" \
+    || bad "--check-only with a staged mirror/.git exited $STATUS with calls [$(calls)]"
+
 # --- refusals write nothing --------------------------------------------------
 new_case immutable-off
 echo '{"enabled": false, "enforced_by_owner": false}' > "$STATE/immutable.json"
@@ -347,6 +394,37 @@ snapshot
 publish 1.0.0
 [[ "$STATUS" -eq 4 && -z "$(calls)" ]] && unchanged && ok "a checksum file that is not the zip's: exit 4, no writes" \
     || bad "a wrong checksum file exited $STATUS with calls [$(calls)]"
+
+# A .git under the staged mirror would be copied over the clone's own .git,
+# and no staged part is a dotfile, so any hidden component is refused
+new_case stage-dotgit
+mkdir -p "$STAGE/mirror/.git"
+echo '[core]' > "$STAGE/mirror/.git/config"
+snapshot
+publish 1.0.0
+[[ "$STATUS" -eq 4 && -z "$(calls)" && "$OUT" == *"mirror/.git"* ]] && unchanged \
+    && ok "a staged mirror/.git: exit 4, no writes, before any gh call" \
+    || bad "a staged mirror/.git exited $STATUS with calls [$(calls)]: $OUT"
+
+new_case stage-dotfile
+mkdir -p "$STAGE/mirror/Sources/.build"
+echo x > "$STAGE/mirror/Sources/.build/x"
+snapshot
+publish 1.0.0
+[[ "$STATUS" -eq 4 && -z "$(calls)" && "$OUT" == *"hidden path component"* ]] && unchanged \
+    && ok "a hidden path deeper in the staged mirror: exit 4, no writes" \
+    || bad "a staged mirror/Sources/.build exited $STATUS with calls [$(calls)]: $OUT"
+
+for case_ in "symlink:/escape: symlink" "absolute:/abs: absolute path" "parent:/escaped: parent directory reference"; do
+    kind="${case_%%:*}" reason="${case_#*:}"
+    new_case "zip-$kind"
+    hostile_zip "$STAGE" "$kind"
+    snapshot
+    publish 1.0.0
+    [[ "$STATUS" -eq 4 && -z "$(calls)" && "$OUT" == *"$reason"* && ! -e "$C/escaped" && ! -e "$C/runner/escaped" ]] && unchanged \
+        && ok "the $kind zip entry: exit 4 before unzipping, no writes" \
+        || bad "the $kind zip entry exited $STATUS with calls [$(calls)]: $OUT"
+done
 
 new_case published-same
 cp "$STAGE/$ASSET" "$C/published.zip"
