@@ -166,16 +166,28 @@ manifest_has() {
 
 uuids() { dwarfdump --uuid "$1" | awk '{print $3, $2}' | sort; }
 
+# app_binary <label> <app> prints the path of the app's executable, named by
+# its Info.plist, and fails unless that file exists. A grep over a missing
+# binary finds nothing, so a check that wants no match would pass on it
+app_binary() {
+    local label="$1" app="$2" exe
+    exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist" 2>/dev/null)" \
+        || fail "$label: $(basename "$app") has no CFBundleExecutable in its Info.plist"
+    [[ -n "$exe" && -f "$app/$exe" ]] \
+        || fail "$label: the app binary $(basename "$app")/$exe is missing"
+    printf '%s\n' "$app/$exe"
+}
+
 # check_device_archive <label> <archive> <app>
 check_device_archive() {
     local label="$1" archive="$2" app="$3"
     local fw="$app/Frameworks/$FW.framework"
-    local exe
-    exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+    local bin
+    bin="$(app_binary "$label" "$app")" || exit 1
 
     [[ -d "$fw" ]] || fail "$label: Frameworks/$FW.framework is missing from the archived app"
 
-    otool -L "$app/$exe" | grep -qF "$INSTALL_NAME " \
+    otool -L "$bin" | grep -qF "$INSTALL_NAME " \
         || fail "$label: the app binary does not load $INSTALL_NAME"
     [[ "$(otool -D "$fw/$FW" | sed -n 2p)" == "$INSTALL_NAME" ]] \
         || fail "$label: the embedded framework's install name is not $INSTALL_NAME"
@@ -250,8 +262,8 @@ end
 
 # --- location isolation ------------------------------------------------------
 begin location-isolation
-core_bin="$CORE_DEVICE_APP/$CORE_SCHEME"
-loc_bin="$LOC_DEVICE_APP/$LOC_SCHEME"
+core_bin="$(app_binary core "$CORE_DEVICE_APP")" || exit 1
+loc_bin="$(app_binary location "$LOC_DEVICE_APP")" || exit 1
 # The framework is what carries the location APIs. Swift weakly links its
 # libswiftCoreLocation overlay into any app whose imported system modules
 # import CoreLocation, and that overlay alone brings no location code

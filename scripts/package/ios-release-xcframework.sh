@@ -157,6 +157,20 @@ cp "$WORK/bindings/coproduct_ffi_uniffi.swift" "$OUT_DIR/bindings/"
 # uuids <macho> prints one "arch uuid" line per architecture, sorted
 uuids() { dwarfdump --uuid "$1" | awk '{print $3, $2}' | sort; }
 
+# check_dsym_debug_info <slice> <dsym DWARF file> fails unless every
+# architecture in the dSYM carries compile units. dsymutil on a binary with no
+# debug info still writes a dSYM with matching UUIDs, so the UUID check alone
+# passes on one that cannot symbolicate anything
+check_dsym_debug_info() {
+    local slice="$1" dsym="$2" arch units
+    for arch in $(lipo -archs "$dsym"); do
+        units="$(dwarfdump --arch "$arch" --debug-info --recurse-depth=0 "$dsym" \
+            | grep -c DW_TAG_compile_unit || true)"
+        [[ "$units" -gt 0 ]] || fail "$slice dSYM has no DWARF debug info for $arch"
+        echo "$slice $arch dSYM has $units compile units"
+    done
+}
+
 for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     binary="$XCF/$slice/$FW.framework/$FW"
     dsym="$XCF/$slice/dSYMs/$FW.framework.dSYM/Contents/Resources/DWARF/$FW"
@@ -175,6 +189,7 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     [[ -n "$binary_uuids" && "$binary_uuids" == "$dsym_uuids" ]] \
         || fail "$slice dSYM UUIDs do not match the binary: binary [$binary_uuids] dSYM [$dsym_uuids]"
     while IFS= read -r line; do echo "$slice uuid $line matches its dSYM"; done <<< "$binary_uuids"
+    check_dsym_debug_info "$slice" "$dsym"
 done
 
 echo "built $FW $version into $OUT_DIR"
