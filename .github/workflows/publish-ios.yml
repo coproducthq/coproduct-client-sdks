@@ -260,10 +260,15 @@ jobs:
   # Attests the asset, then publishes the stage to the mirror. The only token
   # in this workflow that can write to the mirror exists here, minted right
   # before the step that uses it
+  #
+  # The release environment also admits main, where a dispatch can name any
+  # pushed commit as its ref, and that commit's own scripts decide the mode.
+  # So this job and every later job in that environment also require a tag the
+  # release App pushed, a condition only this reviewed file can set
   publish:
     name: Publish to the mirror
     needs: [resolve, mode, build]
-    if: needs.mode.outputs.mode == 'release'
+    if: github.ref_type == 'tag' && github.actor_id == '345134390' && needs.mode.outputs.mode == 'release'
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -367,7 +372,7 @@ jobs:
   confirm:
     name: Confirm the mirror release installs and runs
     needs: [resolve, mode, publish]
-    if: needs.mode.outputs.mode == 'release'
+    if: github.ref_type == 'tag' && github.actor_id == '345134390' && needs.mode.outputs.mode == 'release'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -427,7 +432,7 @@ jobs:
   finish-release:
     name: Publish the GitHub release
     needs: [mode, confirm]
-    if: needs.mode.outputs.mode == 'release'
+    if: github.ref_type == 'tag' && github.actor_id == '345134390' && needs.mode.outputs.mode == 'release'
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 5
@@ -448,7 +453,7 @@ jobs:
   release-docs:
     name: Release the docs
     needs: [mode, finish-release]
-    if: needs.mode.outputs.mode == 'release'
+    if: github.ref_type == 'tag' && github.actor_id == '345134390' && needs.mode.outputs.mode == 'release'
     runs-on: ubuntu-24.04
     environment: release
     # Leaves room for the platform run it watches, whose own job limit is 45
@@ -540,7 +545,7 @@ jobs:
   mark-not-published:
     name: Mark the release not published
     needs: summary
-    if: always() && needs.summary.outputs.action == 'mark-not-published'
+    if: always() && github.ref_type == 'tag' && github.actor_id == '345134390' && needs.summary.outputs.action == 'mark-not-published'
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 5

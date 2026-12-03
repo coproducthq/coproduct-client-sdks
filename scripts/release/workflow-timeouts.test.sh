@@ -562,6 +562,13 @@ elif ! ios=$(ruby -ryaml -e '
     problems << "the mirror token in #{name} is not owner: coproducthq, repositories: coproduct-ios-sdk" unless w["owner"] == "coproducthq" && w["repositories"] == "coproduct-ios-sdk"
     problems << "the mirror token in #{name} is not minted from the release App" unless w["client-id"] == "${{ secrets.RELEASE_APP_CLIENT_ID }}" && w["private-key"] == "${{ secrets.RELEASE_APP_KEY }}"
   end
+  # An App token with an owner and no repositories reaches every repository
+  # the App is installed on
+  all_steps.each do |name, s|
+    next unless s["uses"].to_s.start_with?("actions/create-github-app-token@")
+    w = s["with"] || {}
+    problems << "an App token in #{name} sets owner without repositories" if w.key?("owner") && w["repositories"].to_s.strip.empty?
+  end
   %w[mirror-preflight publish].each do |name|
     n = mirror_tokens.count { |j, _| j == name }
     problems << "#{name} mints #{n} mirror tokens, not exactly one" unless n == 1
@@ -592,8 +599,28 @@ elif ! ios=$(ruby -ryaml -e '
   # so, with no status function, and never waits on the preflight, which a
   # release run skips
   pub = jobs["publish"] || {}
-  cond = pub["if"].to_s.strip
-  problems << "publish if is not exactly needs.mode.outputs.mode == release: #{cond}" unless cond == "needs.mode.outputs.mode == #{q}release#{q}"
+  # The release environment also admits main, where a dispatch can name any
+  # pushed commit as its ref, and that commit decides the mode. So every job
+  # that holds the environment to write, except the read-only preflight, also
+  # requires a tag the release App pushed, a condition only this reviewed file
+  # can set. Each if is exact, so a status function or a dropped guard fails
+  release_guard = "github.ref_type == #{q}tag#{q} && github.actor_id == #{q}345134390#{q}"
+  on_release = "#{release_guard} && needs.mode.outputs.mode == #{q}release#{q}"
+  want_ifs = {
+    "publish" => on_release,
+    "confirm" => on_release,
+    "finish-release" => on_release,
+    "release-docs" => on_release,
+    "mark-not-published" => "always() && #{release_guard} && needs.summary.outputs.action == #{q}mark-not-published#{q}",
+  }
+  want_ifs.each do |name, want|
+    got = (jobs[name] || {})["if"].to_s.strip
+    problems << "#{name} if is not exactly #{want}: #{got}" unless got == want
+  end
+  jobs.each do |name, job|
+    next if name == "mirror-preflight" || env.(job) != "release"
+    problems << "#{name} holds the release environment without the release tag guard" unless job["if"].to_s.include?(release_guard)
+  end
   problems << "publish has no environment: release" unless env.(pub) == "release"
   problems << "publish does not run on ubuntu-24.04" unless pub["runs-on"] == "ubuntu-24.04"
   problems << "publish timeout is not 15" unless pub["timeout-minutes"] == 15
@@ -763,7 +790,6 @@ elif ! ios=$(ruby -ryaml -e '
   problems << "finish-release does not need confirm" unless needs_of.("finish-release").include?("confirm")
   mnp = steps_of.("mark-not-published").find { |s| s["run"].to_s.include?("gh release edit") }
   problems << "mark-not-published does not set the not-published title" unless mnp && mnp["run"].to_s.include?("--title \"ios: v$VERSION (not published)\"")
-  problems << "mark-not-published does not run only on the summary action" unless jobs.dig("mark-not-published", "if").to_s.strip == "always() && needs.summary.outputs.action == #{q}mark-not-published#{q}"
   problems << "mark-not-published does not need summary" unless needs_of.("mark-not-published") == ["summary"]
   docs = steps_of.("release-docs").find { |s| s["run"].to_s.include?("sdk-docs-release.yml/dispatches") }
   if docs.nil?
