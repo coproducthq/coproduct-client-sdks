@@ -14,9 +14,9 @@ denied or restricted, it deletes the saved location.
 
 Added the `CoproductLocation` product. Location support moved into it, so apps
 that never use location no longer link CoreLocation. GPS geo-fencing and the
-onboarding location step both need it. To use location, add the product, import
-`CoproductLocation`, and call
-`Coproduct.registerLocationSupport()` once at launch, before `initialize`.
+onboarding location step both need it. To use location, add the product,
+import `CoproductLocation`, and call `Coproduct.registerLocationSupport()` once
+at launch, before `initialize`.
 `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()`
 now live in `CoproductLocation`. Without registration, an onboarding location
 step answers "denied" and the SDK logs a message naming the product and the
@@ -52,5 +52,6 @@ together, the observation may skip straight to the latest value. A single-flag
 observation reports the caller's default for a key that has no usable value. A
 multi-key observation (`observe(keys:)`) has no defaults and leaves such a key
 out of its dictionary until a value arrives. To stop observing, release the
-`FlagObservation` or `FlagBundleObservation` you received. Its deinitializer
-ends the underlying subscription.
+`FlagObservation` or `FlagBundleObservation` you received and cancel any
+subscription to its `publisher` or `values`, because a subscriber keeps the
+observation alive. Its deinitializer then ends the underlying subscription.
