@@ -28,29 +28,6 @@ history as collected for app functionality and linked to the user, with no
 tracking, along with its `UserDefaults` access reason. The native framework
 declares its file timestamp access reason.
 
-Added onboarding and paywall event capture. `CoproductOnboardingFlow` records
-`flow_started`, `screen_viewed`, `action_tapped`, `flow_completed`,
-`flow_dismissed` and the choices a user selects. `CoproductPaywall` records
-`paywall_impression`, `paywall_action_tapped`, `purchase_result` and
-`paywall_closed`, and sends the paywall view with each purchase. Pass
-`placementFlag:` to `CoproductPaywall` to tag the view with the placement it
-came from. Set `analyticsEnabled` on `CoproductConfig`, or call
-`Coproduct.setAnalyticsEnabled(_:)`, to turn collection off. Events go to
-`https://events.coproduct.app`, or to your `endpoint` instead when you set one.
-The SDK does not remember the choice, so pass your stored consent on each
-launch. A custom onboarding `CoproductClient` records through the default
-client's shared core unless it returns its own `FlowAnalytics` from
-`flowAnalytics`. Its `OnboardingFlowGraph` should carry the flow `version`, or
-answers are recorded only when the snapshot lists the flow's version.
-A custom `PaywallClient` can conform to `AttributedPaywallClient` to receive the
-paywall view with each purchase.
-
-Analytics also follow the user's App Tracking Transparency answer. While the
-user has refused tracking, or tracking is restricted, the SDK records nothing
-and sends no analytics request. An unanswered prompt does not stop events, and
-the SDK never shows the prompt. Set `respectsTrackingAuthorization` to `false`
-on `CoproductConfig` to send events whatever the answer.
-
 Added `Coproduct.captureAttribution(url:)`, which saves UTM parameters from a
 link and sets first-touch and last-touch attributes for targeting rules.
 
