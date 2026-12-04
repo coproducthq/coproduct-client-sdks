@@ -126,7 +126,7 @@ In Xcode:
 1. Choose **File > Add Package Dependencies…**.
 2. Paste `https://github.com/coproducthq/coproduct-ios-sdk` into the search field.
 3. Keep the **Up to Next Major Version** dependency rule, and click **Add Package**.
-4. In the product list, set `Coproduct` to your app target. Set `CoproductLocation` to your app target only if you use GPS geo-fencing, and leave it at **None** otherwise.
+4. In the **Choose Package Products** sheet, set **Add to Target** to your app target for `Coproduct`. Set `CoproductLocation` to your app target only if you use GPS geo-fencing or an onboarding flow with a location step, and to **None** otherwise. If Xcode links `CoproductLocation` anyway, remove it under your target's **General > Frameworks, Libraries, and Embedded Content**.
 
 In a `Package.swift`, add the package to your dependencies:
 
@@ -150,7 +150,7 @@ import Coproduct
 
 #### **Optional location support**
 
-GPS geo-fencing lives in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use it, add the product next to `Coproduct`:
+GPS geo-fencing and the location step in onboarding flows live in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use either, add the product next to `Coproduct`:
 
 ```swift
 .product(name: "CoproductLocation", package: "coproduct-ios-sdk"),
