@@ -114,7 +114,9 @@ The key still ships inside your built app, like any value the app reads at runti
 ```prompt
 Add the Coproduct iOS SDK to this app with Swift Package Manager from
 https://github.com/coproducthq/coproduct-ios-sdk, and add the Coproduct
-product to the app target.
+product to the app target. If the app uses GPS geo-fencing or an onboarding
+flow with a location step, also add the CoproductLocation product and call
+Coproduct.registerLocationSupport() at launch, before initialize.
 ```
 
 ### **Manual reference**
@@ -126,7 +128,7 @@ In Xcode:
 1. Choose **File > Add Package Dependencies…**.
 2. Paste `https://github.com/coproducthq/coproduct-ios-sdk` into the search field.
 3. Keep the **Up to Next Major Version** dependency rule, and click **Add Package**.
-4. In the product list, set `Coproduct` to your app target. Set `CoproductLocation` to your app target only if you use GPS geo-fencing, and leave it at **None** otherwise.
+4. In the **Choose Package Products** sheet, set **Add to Target** to your app target for `Coproduct`. For `CoproductLocation`, choose your app target only if you use GPS geo-fencing or an onboarding flow with a location step. Otherwise choose **None**. If `CoproductLocation` still ends up linked, select it under your target's **General > Frameworks, Libraries, and Embedded Content** and click **−**.
 
 In a `Package.swift`, add the package to your dependencies:
 
@@ -150,7 +152,7 @@ import Coproduct
 
 #### **Optional location support**
 
-GPS geo-fencing lives in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use it, add the product next to `Coproduct`:
+GPS geo-fencing and the location step in onboarding flows live in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use either, add the product next to `Coproduct`. If you didn't add it in step 4, click **+** in Xcode under your target's **General > Frameworks, Libraries, and Embedded Content** and choose `CoproductLocation`. In a `Package.swift`:
 
 ```swift
 .product(name: "CoproductLocation", package: "coproduct-ios-sdk"),
@@ -775,7 +777,7 @@ Target a flag or segment by a **geo-fence**: a center latitude/longitude and a r
 
 **Author the fence in the dashboard.** Create or edit a segment, add a **Location (GPS)** condition with the **within radius of** operator, and enter the center and radius. Point your flag's targeting rule at that segment. The SDK's only job is to supply the device's position as the `device_location` attribute.
 
-**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`, the same way you added `Coproduct` (for a `Package.swift`, `.product(name: "CoproductLocation", package: "coproduct-ios-sdk")`), and import it where you use location:
+**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`. In Xcode, click **+** under your target's **General > Frameworks, Libraries, and Embedded Content** and choose `CoproductLocation`. In a `Package.swift`, add `.product(name: "CoproductLocation", package: "coproduct-ios-sdk")`. Then import it where you use location:
 
 ```swift
 import Coproduct

@@ -12,10 +12,11 @@ the app. At launch, it restores the saved location only when
 permission isn't denied or restricted. Once the SDK sees that permission is
 denied or restricted, it deletes the saved location.
 
-Added the `CoproductLocation` product. GPS geo-fencing moved into it, so apps
-that never use location no longer link CoreLocation. To use location, add the
-product, import `CoproductLocation`, and call
-`Coproduct.registerLocationSupport()` once at launch, before `initialize`.
+Added the `CoproductLocation` product. Location support moved into it, so apps
+that never use location no longer link CoreLocation. GPS geo-fencing and the
+onboarding location step both need it. To use location, add the product,
+import `CoproductLocation`, and call `Coproduct.registerLocationSupport()` once
+at launch, before `initialize`.
 `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()`
 now live in `CoproductLocation`. Without registration, an onboarding location
 step answers "denied" and the SDK logs a message naming the product and the
@@ -35,8 +36,8 @@ authored onboarding flow, with native permission bridging and local progress
 persistence.
 
 Added `CoproductPaywall`, a SwiftUI view that resolves and renders an authored
-paywall, with StoreKit2-backed purchase and restore for subscription,
-consumable, and lifetime package kinds.
+paywall. It supports StoreKit2-backed purchase of subscription, consumable,
+and lifetime packages, and restore of subscriptions and lifetime purchases.
 
 `ProviderState` no longer carries a `reconciling` case. `state` never returned
 it, so the case described a condition a caller could not observe. Reconciliation
@@ -45,10 +46,12 @@ remains observable as a lifecycle event.
 The `invalidSdkKey(reason:)` text no longer quotes any part of a rejected key.
 
 Flag observations now hold a value from the moment they are created.
-Subscribing returns a `FlagObservation` that already holds the current value
-and then receives each later value in order. If several updates arrive close
-together, the observation may skip straight to the latest value. A single-flag observation reports the caller's default for a key that has
-no usable value. A multi-key observation (`observe(keys:)`) has no defaults and
-leaves such a key out of its dictionary until a value arrives. Cancel an
-observation by releasing the `FlagObservation` returned at registration. Its
-deinitializer ends the underlying subscription.
+Subscribing returns an observation that already holds the current value and
+then receives each later value in order. If several updates arrive close
+together, the observation may skip straight to the latest value. A single-flag
+observation reports the caller's default for a key that has no usable value. A
+multi-key observation (`observe(keys:)`) has no defaults and leaves such a key
+out of its dictionary until a value arrives. To stop observing, release the
+`FlagObservation` or `FlagBundleObservation` you received and cancel any
+subscription to its `publisher` or `values`, because a subscriber keeps the
+observation alive. Its deinitializer then ends the underlying subscription.
