@@ -881,13 +881,17 @@ await Coproduct.refreshLocation()
 
 ## **What the SDK collects**
 
-The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`, which Xcode folds into your app's privacy report. All of it is used for app functionality, is linked to the user, and is never used for tracking:
+The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`, which Xcode folds into your app's privacy report. All of it is linked to the user and is never used for tracking:
 
-| Data type | Why |
-| :---- | :---- |
-| Device ID | `Coproduct.anonymousId`, the id the SDK generates for this install |
-| User ID | The identifier you pass to `identify` |
-| Purchase history | Purchases and entitlements recorded by the paywall |
+| Data type | Used for | Why |
+| :---- | :---- | :---- |
+| Device ID | App functionality, analytics | `Coproduct.anonymousId`, the id the SDK generates for this install. Analytics events carry it |
+| User ID | App functionality, analytics | The identifier you pass to `identify`. Analytics events carry it once you set it |
+| Purchase history | App functionality | Purchases and entitlements recorded by the paywall |
+| Product interaction | Analytics | The onboarding and paywall events listed under [Analytics events](#analytics-events) |
+| Coarse location | Analytics | The country Coproduct's servers record with each analytics event |
+
+Product interaction and coarse location are collected only while analytics is on. Turning it off with `analyticsEnabled`, or a user refusing App Tracking Transparency, stops both.
 
 The SDK stores a small amount of state in `UserDefaults`, for its own use only. The manifest declares reason `CA92.1` for it, and the framework's manifest declares file timestamp access with reason `C617.1`. The SDK sets no tracking domains and does not use the advertising identifier.
 

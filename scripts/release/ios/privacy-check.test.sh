@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Proves privacy-check.sh passes on the real manifests and fails, by name, when
 # the framework manifests drift, CoreLocation leaks into the base target, or the
-# base target starts calling the collect endpoint without declaring Coarse Location
+# base manifest stops declaring a data type the analytics events collect
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 CHECK="$REPO_ROOT/scripts/release/ios/privacy-check.sh"
@@ -68,10 +68,15 @@ fresh_copy "$T"
 printf 'import CoreLocation\n' >> "$(first_source "$T")"
 expect_fail "$T" "CoreLocation in Coproduct"
 
-# Mutation: the collect endpoint appears without Coarse Location declared
+# Mutation: the events are collected without Coarse Location declared
 fresh_copy "$T"
-printf 'let collectPath = "v1/collect"\n' >> "$(first_source "$T")"
-expect_fail "$T" "collect without coarse location"
+sed -i '' 's/NSPrivacyCollectedDataTypeCoarseLocation/NSPrivacyCollectedDataTypePreciseLocation/' "$T/sdks/ios/Sources/Coproduct/PrivacyInfo.xcprivacy"
+expect_fail "$T" "collected data types"
+
+# Mutation: the events are collected without Product Interaction declared
+fresh_copy "$T"
+sed -i '' 's/NSPrivacyCollectedDataTypeProductInteraction/NSPrivacyCollectedDataTypeOtherUsageData/' "$T/sdks/ios/Sources/Coproduct/PrivacyInfo.xcprivacy"
+expect_fail "$T" "collected data types"
 
 # Mutation: a shorthand collected-data key is not the full type string
 fresh_copy "$T"
