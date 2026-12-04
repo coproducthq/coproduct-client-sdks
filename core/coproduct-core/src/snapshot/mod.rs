@@ -14,9 +14,9 @@ mod variation;
 
 pub use crate::condition::evaluate_condition;
 pub use coverage::{Coverage, coalesce_coverage_value, deserialize_coverage};
-pub use flag::{Flag, FlagType, Prerequisite};
+pub use flag::{Flag, FlagExperiment, FlagType, Prerequisite};
 pub use outcome::ConditionOutcome;
-pub use rule::{Condition, Operator, Rollout, TargetingRule, WeightedVariation};
+pub use rule::{BucketBy, Condition, Operator, Rollout, TargetingRule, WeightedVariation};
 // Internal evaluation helper, not part of the public snapshot API
 pub(crate) use rule::condition_contains_unknown;
 pub use segment::{
@@ -275,6 +275,7 @@ pub mod test_support {
                 coverage: Coverage(10_000),
                 rollout: Rollout::Variation { variation },
                 description: None,
+                bucket_by: None,
             }];
             snapshot_with_flags(vec![flag])
         }

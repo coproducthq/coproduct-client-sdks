@@ -24,6 +24,7 @@ final class CoproductConfig {
     this.endpoint,
     this.pollOnForeground = true,
     this.apiBaseUrl,
+    this.analyticsEnabled = true,
   });
 
   /// How often the SDK checks Coproduct for updated flags.
@@ -50,7 +51,9 @@ final class CoproductConfig {
 
   /// The Coproduct endpoint the SDK downloads flags from.
   ///
-  /// Leave it null to use Coproduct's endpoint. An override must use `http`
+  /// Leave it null to use Coproduct's endpoint, and analytics events go to
+  /// Coproduct's events endpoint. An override also receives the analytics
+  /// events. An override must use `http`
   /// or `https`, include a host, and have no query or fragment. Trailing
   /// slashes are removed
   final Uri? endpoint;
@@ -68,6 +71,13 @@ final class CoproductConfig {
   /// override must use `http` or `https` and include a host
   final Uri? apiBaseUrl;
 
+  /// Whether the SDK records and sends paywall, onboarding and identify events.
+  ///
+  /// Defaults to true. Set it to false until the user consents, then call
+  /// `CoproductClient.setAnalyticsEnabled(true)`. Turning collection off
+  /// discards events that were waiting to send
+  final bool analyticsEnabled;
+
   @override
   bool operator ==(Object other) =>
       other is CoproductConfig &&
@@ -76,7 +86,8 @@ final class CoproductConfig {
       other.requestTimeout == requestTimeout &&
       other.endpoint == endpoint &&
       other.pollOnForeground == pollOnForeground &&
-      other.apiBaseUrl == apiBaseUrl;
+      other.apiBaseUrl == apiBaseUrl &&
+      other.analyticsEnabled == analyticsEnabled;
 
   @override
   int get hashCode => Object.hash(
@@ -86,6 +97,7 @@ final class CoproductConfig {
     endpoint,
     pollOnForeground,
     apiBaseUrl,
+    analyticsEnabled,
   );
 
   CoproductConfig _withEndpoint(Uri? e) => CoproductConfig(
@@ -95,6 +107,7 @@ final class CoproductConfig {
     endpoint: e,
     pollOnForeground: pollOnForeground,
     apiBaseUrl: apiBaseUrl,
+    analyticsEnabled: analyticsEnabled,
   );
 }
 

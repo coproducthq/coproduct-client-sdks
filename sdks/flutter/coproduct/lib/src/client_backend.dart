@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'attribute_value.dart';
 import 'evaluation_event.dart';
+import 'paywall/paywall_analytics.dart';
 import 'provider_state.dart';
 
 /// One flag observation's registration, in the shape [FlagObservation] consumes.
@@ -92,4 +93,21 @@ abstract interface class CoproductClientBackend {
 
   String? get previousAnonymousId;
   ProviderState get state;
+}
+
+/// Optional capability of a backend that records analytics events. A backend
+/// without it is driven as if collection were off.
+///
+/// A separate interface rather than new members on [CoproductClientBackend],
+/// so a backend written before analytics existed keeps compiling
+abstract interface class AnalyticsBackend {
+  /// Turns collection on or off. Turning it off discards events that were
+  /// waiting to send
+  void setAnalyticsEnabled(bool enabled);
+
+  /// The seam a paywall view reports to
+  PaywallAnalytics get paywallAnalytics;
+
+  /// The seam an onboarding flow reports to
+  FlowAnalytics get flowAnalytics;
 }

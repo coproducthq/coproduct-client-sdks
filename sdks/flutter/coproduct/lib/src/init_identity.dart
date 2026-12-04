@@ -27,4 +27,5 @@ frb.FfiConfig ffiConfigFor(CoproductConfig config) => frb.FfiConfig(
   pollIntervalUs: config.pollInterval.inMicroseconds,
   startupTimeoutUs: config.startupTimeout.inMicroseconds,
   endpoint: config.endpoint?.toString(),
+  analyticsEnabled: config.analyticsEnabled,
 );

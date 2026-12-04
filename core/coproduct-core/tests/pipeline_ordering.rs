@@ -13,6 +13,7 @@ fn rule_always_on() -> TargetingRule {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     }
 }
 

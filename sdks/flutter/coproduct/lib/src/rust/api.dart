@@ -10,7 +10,7 @@ part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `attach`, `close`, `from_core_header`, `from_core_method`, `from_core_request`, `into_core`, `into_core`, `record`, `register_single`, `to_core_header`, `to_core_response`, `unattached`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ChannelObserver`, `ChannelState`, `EvaluationListenerSink`, `ObserveChannel`, `ObserverError`, `SecureStoreAdapter`, `TransportAdapter`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `on_close`, `on_evaluation`, `on_transition`, `read`, `request`, `write`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `on_close`, `on_evaluation`, `on_transition`, `read`, `request`, `write`
 
 Future<CoproductClientHandle> initialize({
   required String sdkKey,
@@ -173,6 +173,109 @@ int bucketForVectors({
 Map<String, String> parseUtmParameters({required String url}) =>
     RustLib.instance.api.crateApiParseUtmParameters(url: url);
 
+/// Turns analytics collection on or off at runtime
+void setAnalyticsEnabled({
+  required CoproductClientHandle client,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiSetAnalyticsEnabled(
+  client: client,
+  enabled: enabled,
+);
+
+/// Sends buffered analytics events now. Failures are logged and never surface
+Future<void> flushEvents({required CoproductClientHandle client}) =>
+    RustLib.instance.api.crateApiFlushEvents(client: client);
+
+/// Starts an onboarding flow session and returns its id
+String beginFlowSession({required CoproductClientHandle client}) =>
+    RustLib.instance.api.crateApiBeginFlowSession(client: client);
+
+/// Records an onboarding flow event for a session
+void trackFlowEvent({
+  required CoproductClientHandle client,
+  required String eventType,
+  required String sessionId,
+  String? flowId,
+  String? screenId,
+}) => RustLib.instance.api.crateApiTrackFlowEvent(
+  client: client,
+  eventType: eventType,
+  sessionId: sessionId,
+  flowId: flowId,
+  screenId: screenId,
+);
+
+/// Notes the version read from an onboarding flow's own document, so its events
+/// carry it when the snapshot does not list the flow
+void noteFlowVersion({
+  required CoproductClientHandle client,
+  required String flowId,
+  required int version,
+}) => RustLib.instance.api.crateApiNoteFlowVersion(
+  client: client,
+  flowId: flowId,
+  version: version,
+);
+
+/// Notes that a paywall was requested, before it is presented
+void notePaywallRequested({
+  required CoproductClientHandle client,
+  required String paywallId,
+}) => RustLib.instance.api.crateApiNotePaywallRequested(
+  client: client,
+  paywallId: paywallId,
+);
+
+/// Records a paywall impression and returns the presentation later events carry
+PaywallPresentation beginPaywallPresentation({
+  required CoproductClientHandle client,
+  required String paywallId,
+  required int paywallVersion,
+  String? placementFlag,
+}) => RustLib.instance.api.crateApiBeginPaywallPresentation(
+  client: client,
+  paywallId: paywallId,
+  paywallVersion: paywallVersion,
+  placementFlag: placementFlag,
+);
+
+/// Records an event on a presented paywall
+void trackPaywallEvent({
+  required CoproductClientHandle client,
+  required PaywallPresentation presentation,
+  required String eventType,
+  required PaywallEventDetail detail,
+}) => RustLib.instance.api.crateApiTrackPaywallEvent(
+  client: client,
+  presentation: presentation,
+  eventType: eventType,
+  detail: detail,
+);
+
+/// Notes that the host read a placement flag, so its assignment is logged
+void notePlacementRead({
+  required CoproductClientHandle client,
+  required String flagKey,
+}) => RustLib.instance.api.crateApiNotePlacementRead(
+  client: client,
+  flagKey: flagKey,
+);
+
+/// Records the choices a user selected on an onboarding screen
+void trackFlowAnswers({
+  required CoproductClientHandle client,
+  required String flowId,
+  required String screenId,
+  required String screenHtml,
+  required Map<String, List<String>> answers,
+}) => RustLib.instance.api.crateApiTrackFlowAnswers(
+  client: client,
+  flowId: flowId,
+  screenId: screenId,
+  screenHtml: screenHtml,
+  answers: answers,
+);
+
 ProviderState state({required CoproductClientHandle client}) =>
     RustLib.instance.api.crateApiState(client: client);
 
@@ -289,16 +392,21 @@ class FfiConfig {
   final PlatformInt64 pollIntervalUs;
   final PlatformInt64 startupTimeoutUs;
   final String? endpoint;
+  final bool analyticsEnabled;
 
   const FfiConfig({
     required this.pollIntervalUs,
     required this.startupTimeoutUs,
     this.endpoint,
+    required this.analyticsEnabled,
   });
 
   @override
   int get hashCode =>
-      pollIntervalUs.hashCode ^ startupTimeoutUs.hashCode ^ endpoint.hashCode;
+      pollIntervalUs.hashCode ^
+      startupTimeoutUs.hashCode ^
+      endpoint.hashCode ^
+      analyticsEnabled.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -307,7 +415,8 @@ class FfiConfig {
           runtimeType == other.runtimeType &&
           pollIntervalUs == other.pollIntervalUs &&
           startupTimeoutUs == other.startupTimeoutUs &&
-          endpoint == other.endpoint;
+          endpoint == other.endpoint &&
+          analyticsEnabled == other.analyticsEnabled;
 }
 
 @freezed
@@ -500,6 +609,88 @@ sealed class InitError with _$InitError implements FrbException {
     required int actual,
     required int supported,
   }) = InitError_UnsupportedSchemaVersion;
+}
+
+class PaywallEventDetail {
+  final String? actionId;
+  final String? packageKey;
+  final String? productId;
+  final String? transactionId;
+  final String? purchaseResult;
+  final int? durationMs;
+
+  const PaywallEventDetail({
+    this.actionId,
+    this.packageKey,
+    this.productId,
+    this.transactionId,
+    this.purchaseResult,
+    this.durationMs,
+  });
+
+  @override
+  int get hashCode =>
+      actionId.hashCode ^
+      packageKey.hashCode ^
+      productId.hashCode ^
+      transactionId.hashCode ^
+      purchaseResult.hashCode ^
+      durationMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PaywallEventDetail &&
+          runtimeType == other.runtimeType &&
+          actionId == other.actionId &&
+          packageKey == other.packageKey &&
+          productId == other.productId &&
+          transactionId == other.transactionId &&
+          purchaseResult == other.purchaseResult &&
+          durationMs == other.durationMs;
+}
+
+class PaywallPresentation {
+  final String presentationId;
+  final String paywallId;
+  final int paywallVersion;
+  final String? placementFlag;
+  final String variationKey;
+  final String? experimentId;
+  final String entrySource;
+
+  const PaywallPresentation({
+    required this.presentationId,
+    required this.paywallId,
+    required this.paywallVersion,
+    this.placementFlag,
+    required this.variationKey,
+    this.experimentId,
+    required this.entrySource,
+  });
+
+  @override
+  int get hashCode =>
+      presentationId.hashCode ^
+      paywallId.hashCode ^
+      paywallVersion.hashCode ^
+      placementFlag.hashCode ^
+      variationKey.hashCode ^
+      experimentId.hashCode ^
+      entrySource.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PaywallPresentation &&
+          runtimeType == other.runtimeType &&
+          presentationId == other.presentationId &&
+          paywallId == other.paywallId &&
+          paywallVersion == other.paywallVersion &&
+          placementFlag == other.placementFlag &&
+          variationKey == other.variationKey &&
+          experimentId == other.experimentId &&
+          entrySource == other.entrySource;
 }
 
 @freezed

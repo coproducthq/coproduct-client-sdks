@@ -8,14 +8,15 @@ import 'rust/api.dart' as frb;
 /// Default HTTP transport over package:http. Maps the FFI request and response
 /// faithfully and bounds each request by [requestTimeout]. On timeout it aborts
 /// the underlying request through package:http's supported abort trigger, which
-/// tears down the socket so a timed-out request cannot outlive its poll, and it
-/// surfaces a TimeoutException to the caller. It never retries, the core owns
-/// retry, stale, rate-limit, and fatal behavior. The runtime polls serially, so
-/// at most one request runs at a time, which request enforces. One client is
-/// reused across polls. dispose aborts an in-flight request through the same
-/// supported trigger and awaits the underlying send, not the timeout wrapper,
-/// before closing the reused client, so the client is never closed while a
-/// request is executing
+/// tears down the socket so a timed-out request cannot outlive its deadline,
+/// and it surfaces a TimeoutException to the caller. It never retries, the core
+/// owns retry, stale, rate-limit, and fatal behavior. The core shares one
+/// transport between snapshot polls and event uploads, so requests may overlap,
+/// and each in-flight request carries its own abort trigger. One client is
+/// reused across requests. dispose aborts every in-flight request through the
+/// same supported trigger and awaits every underlying send, not the timeout
+/// wrapper, before closing the reused client, so the client is never closed
+/// while a request is executing
 class HttpTransport {
   HttpTransport({http.Client? client, required this.requestTimeout})
     : _client = client ?? http.Client();
@@ -23,19 +24,17 @@ class HttpTransport {
   final http.Client _client;
   final Duration requestTimeout;
   bool _disposed = false;
-  bool _requestInFlight = false;
-  Completer<void>? _activeAbort;
-  Future<void>? _activeRequest;
+
+  /// Every request whose underlying send has not settled, keyed by its abort
+  /// trigger and mapped to that send's settlement
+  final Map<Completer<void>, Future<void>> _inFlight = {};
 
   Future<frb.HttpResponse> request(frb.HttpRequest req) async {
     if (_disposed) {
       throw StateError('HttpTransport has been disposed');
     }
-    if (_requestInFlight) {
-      throw StateError('HttpTransport handles one request at a time');
-    }
-    // Build the request before marking in-flight, so a setup error such as an
-    // unparseable url cannot strand the single-request guard
+    // Build the request before registering it, so a setup error such as an
+    // unparseable url cannot strand an entry dispose would wait on
     final abort = Completer<void>();
     final request = http.AbortableRequest(
       _methodName(req.method),
@@ -50,22 +49,13 @@ class HttpTransport {
       request.bodyBytes = body;
     }
     // Track the settlement of the actual send, not the timeout wrapper, since
-    // Future.timeout does not cancel its source. The in-flight guard and the
-    // shutdown bookkeeping both release only when the send settles, so a new
-    // request cannot start and dispose cannot close the client while a send is
+    // Future.timeout does not cancel its source. The entry is removed only when
+    // the send settles, so dispose cannot close the client while a send is
     // still running, even for a client that ignores or is slow on the abort
-    _requestInFlight = true;
     final source = _sendAndRead(request);
     final settled = source.then<void>((_) {}, onError: (_) {});
-    _activeAbort = abort;
-    _activeRequest = settled;
-    unawaited(
-      settled.whenComplete(() {
-        _requestInFlight = false;
-        if (identical(_activeAbort, abort)) _activeAbort = null;
-        if (identical(_activeRequest, settled)) _activeRequest = null;
-      }),
-    );
+    _inFlight[abort] = settled;
+    unawaited(settled.whenComplete(() => _inFlight.remove(abort)));
     try {
       // One deadline across send and body read. On timeout, fire the abort so
       // the socket is torn down, then surface a timeout to the caller. The
@@ -99,19 +89,15 @@ class HttpTransport {
     return http.Response.fromStream(streamed);
   }
 
-  /// Aborts an in-flight request through the supported trigger, waits for the
-  /// underlying send to settle, then closes the reused client. Async so shutdown
-  /// never closes the client while a request is executing
+  /// Aborts every in-flight request through the supported trigger, waits for
+  /// every underlying send to settle, then closes the reused client. Async so
+  /// shutdown never closes the client while a request is executing
   Future<void> dispose() async {
     _disposed = true;
-    final abort = _activeAbort;
-    if (abort != null && !abort.isCompleted) {
-      abort.complete();
+    for (final abort in _inFlight.keys) {
+      if (!abort.isCompleted) abort.complete();
     }
-    final active = _activeRequest;
-    if (active != null) {
-      await active;
-    }
+    await Future.wait(_inFlight.values.toList());
     _client.close();
   }
 

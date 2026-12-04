@@ -372,6 +372,8 @@ pub async fn initialize(
         startup_timeout: Some(Duration::from_secs(config.startup_timeout_secs)),
         anonymous_id: config.anonymous_id,
         endpoint: config.endpoint,
+        // These SDKs enable collection once they expose the tracking methods
+        analytics_enabled: false,
     };
     // The wrapper supplies the user agent so each platform identifies itself as
     // `coproduct-<platform>/<version>` on every snapshot fetch

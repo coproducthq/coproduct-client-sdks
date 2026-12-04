@@ -30,6 +30,7 @@ fn targeting_rule_preserves_field_order_on_serialize() {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     };
     let s = serde_json::to_string(&r).unwrap();
     let again: TargetingRule = serde_json::from_str(&s).unwrap();
@@ -46,6 +47,7 @@ fn rule_walker_can_clone_for_evaluation() {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     };
     let cloned = r.clone();
     assert_eq!(r, cloned);

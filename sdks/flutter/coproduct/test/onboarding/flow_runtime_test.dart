@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,8 @@ import 'package:coproduct/src/onboarding/flow_runtime.dart';
 import 'package:coproduct/src/onboarding/local_progress_store.dart';
 import 'package:coproduct/src/onboarding/models/onboarding_flow_graph.dart';
 import 'package:coproduct/src/onboarding/coproduct_client.dart';
+import 'package:coproduct/src/paywall/guarded_analytics.dart';
+import 'package:coproduct/src/paywall/paywall_analytics.dart';
 
 class FakeCoproductClient implements CoproductClient {
   final Map<String, String> flags;
@@ -31,6 +34,109 @@ class FakeCoproductClient implements CoproductClient {
   Future<void> refresh() async {
     refreshCallCount++;
   }
+}
+
+class FakeFlowAnalytics implements FlowAnalytics {
+  final List<
+    ({String eventType, String sessionId, String? flowId, String? screenId})
+  >
+  tracked = [];
+  final List<String> order = [];
+  int flushes = 0;
+
+  @override
+  String? beginSession() => 'session-1';
+
+  @override
+  void track({
+    required String eventType,
+    required String sessionId,
+    String? flowId,
+    String? screenId,
+  }) {
+    tracked.add((
+      eventType: eventType,
+      sessionId: sessionId,
+      flowId: flowId,
+      screenId: screenId,
+    ));
+    order.add('track:$eventType');
+  }
+
+  @override
+  void notePaywallRequested(String paywallId) => order.add('note:$paywallId');
+
+  @override
+  void noteFlowVersion(String flowId, int version) =>
+      order.add('version:$flowId:$version');
+
+  @override
+  void flush() => flushes++;
+
+  final List<String> placementReads = [];
+  final List<
+    ({
+      String flowId,
+      String screenId,
+      String screenHtml,
+      Map<String, List<String>> answers,
+    })
+  >
+  answers = [];
+
+  @override
+  void notePlacementRead(String flagKey) => placementReads.add(flagKey);
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) {
+    order.add('answers:$screenId');
+    this.answers.add((
+      flowId: flowId,
+      screenId: screenId,
+      screenHtml: screenHtml,
+      answers: answers,
+    ));
+  }
+}
+
+class ThrowingFlowAnalytics implements FlowAnalytics {
+  @override
+  String? beginSession() => throw StateError('analytics down');
+
+  @override
+  void track({
+    required String eventType,
+    required String sessionId,
+    String? flowId,
+    String? screenId,
+  }) => throw StateError('analytics down');
+
+  @override
+  void notePaywallRequested(String paywallId) =>
+      throw StateError('analytics down');
+
+  @override
+  void noteFlowVersion(String flowId, int version) =>
+      throw StateError('analytics down');
+
+  @override
+  void notePlacementRead(String flagKey) => throw StateError('analytics down');
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) => throw StateError('analytics down');
+
+  @override
+  void flush() => throw StateError('analytics down');
 }
 
 void main() {
@@ -320,4 +426,493 @@ void main() {
       completer.complete({'status': 'ok'});
     },
   );
+
+  group('analytics', () {
+    FlowRuntime runtimeWith(
+      FakeFlowAnalytics analytics, {
+      PaywallCallback? onShowPaywall,
+    }) => FlowRuntime(
+      client: FakeCoproductClient(flows: {'f-1': graph}),
+      progressStore: LocalProgressStore(),
+      flowId: 'f-1',
+      flowVersion: 1,
+      analytics: analytics,
+      onShowPaywall: onShowPaywall,
+    );
+
+    test('flow_started is reported once however often the shell is built', () {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+      expect(analytics.tracked.map((t) => t.eventType), ['flow_started']);
+      expect(analytics.tracked.single.sessionId, 'session-1');
+      expect(analytics.tracked.single.flowId, 'f-1');
+    });
+
+    for (final event in [
+      'screen_viewed',
+      'action_tapped',
+      'flow_completed',
+      'flow_dismissed',
+    ]) {
+      test(
+        '$event is reported with the flow and screen, never the answers',
+        () async {
+          final analytics = FakeFlowAnalytics();
+          final runtime = runtimeWith(analytics);
+          runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+          await runtime.handleNavigationRequest(
+            'coproduct-action:track?event=$event&screenId=welcome',
+          );
+
+          final sent = analytics.tracked[1];
+          expect(sent.eventType, event);
+          expect(sent.sessionId, 'session-1');
+          expect(sent.flowId, 'f-1');
+          expect(sent.screenId, 'welcome');
+          expect(analytics.flushes, greaterThan(0));
+        },
+      );
+    }
+
+    test('the flow document version is noted before flow_started', () {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+      final versioned = OnboardingFlowGraph.fromJson({
+        'startScreenId': 'welcome',
+        'version': 8,
+        'screens': [
+          {
+            'id': 'welcome',
+            'html': '<p>Hi</p>',
+            'transitions': [],
+            'defaultNext': {'type': 'complete'},
+          },
+        ],
+      });
+
+      runtime.buildShellHtml(graph: versioned, flowId: 'f-1');
+
+      expect(analytics.order, ['version:f-1:8', 'track:flow_started']);
+    });
+
+    test('a flow document without a version notes none', () {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+      expect(analytics.order, ['track:flow_started']);
+    });
+
+    test('a track event outside the four is not reported', () async {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+      runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+
+      await runtime.handleNavigationRequest(
+        'coproduct-action:track?event=custom_thing&screenId=welcome',
+      );
+
+      expect(analytics.tracked.map((t) => t.eventType), ['flow_started']);
+    });
+
+    const choiceHtml = '<input type="radio" name="goal" value="sleep">';
+    final choiceGraph = OnboardingFlowGraph.fromJson({
+      'startScreenId': 'goal',
+      'screens': [
+        {
+          'id': 'goal',
+          'html': choiceHtml,
+          'transitions': [],
+          'defaultNext': {'type': 'complete'},
+        },
+      ],
+    });
+    final answersParam = Uri.encodeComponent('{"goal":["sleep"]}');
+
+    test(
+      'action_tapped hands the answers and the screen html to trackAnswers',
+      () async {
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(analytics);
+        runtime.buildShellHtml(graph: choiceGraph, flowId: 'f-1');
+
+        await runtime.handleNavigationRequest(
+          'coproduct-action:track?event=action_tapped&screenId=goal&answers=$answersParam',
+        );
+
+        final sent = analytics.answers.single;
+        expect(sent.flowId, 'f-1');
+        expect(sent.screenId, 'goal');
+        expect(sent.screenHtml, choiceHtml);
+        expect(sent.answers, {
+          'goal': ['sleep'],
+        });
+        expect(analytics.order, [
+          'track:flow_started',
+          'answers:goal',
+          'track:action_tapped',
+        ]);
+      },
+    );
+
+    test('a screen missing from the graph reports no answers', () async {
+      final analytics = FakeFlowAnalytics();
+      final runtime = runtimeWith(analytics);
+      runtime.buildShellHtml(graph: choiceGraph, flowId: 'f-1');
+
+      await runtime.handleNavigationRequest(
+        'coproduct-action:track?event=action_tapped&screenId=elsewhere&answers=$answersParam',
+      );
+
+      expect(analytics.answers, isEmpty);
+    });
+
+    group('answers', () {
+      const experienceHtml =
+          '<input type="radio" name="experience" value="never">'
+          '<input type="radio" name="experience" value="often">';
+      const failsHtml =
+          '<input type="checkbox" name="fails" value="time">'
+          '<input type="checkbox" name="fails" value="motivation">';
+      const nameHtml = '<input type="text" name="name">';
+      OnboardingFlowGraph flowGraphWith({int? version}) =>
+          OnboardingFlowGraph.fromJson({
+            'startScreenId': 'start',
+            'version': ?version,
+            'screens': [
+              for (final (id, html) in [
+                ('start', '<p>Welcome</p>'),
+                ('experience', experienceHtml),
+                ('fails', failsHtml),
+                ('name', nameHtml),
+              ])
+                {
+                  'id': id,
+                  'html': html,
+                  'transitions': [],
+                  'defaultNext': {'type': 'complete'},
+                },
+            ],
+          });
+      final flowGraph = flowGraphWith(version: 8);
+
+      String track(
+        String event,
+        String screenId, [
+        Map<String, List<String>> answers = const {},
+      ]) =>
+          'coproduct-action:track?event=$event&screenId=$screenId'
+          '&answers=${Uri.encodeComponent(jsonEncode(answers))}';
+
+      Future<FakeFlowAnalytics> run(List<String> urls) async {
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(analytics);
+        runtime.buildShellHtml(graph: flowGraph, flowId: 'f-1');
+        for (final url in urls) {
+          await runtime.handleNavigationRequest(url);
+        }
+        return analytics;
+      }
+
+      // Records compare maps by identity, so both sides become lists, which
+      // the matcher compares deeply
+      void expectReported(
+        FakeFlowAnalytics analytics,
+        List<(String, Map<String, List<String>>)> expected,
+      ) => expect(
+        [
+          for (final a in analytics.answers) [a.screenId, a.answers],
+        ],
+        [
+          for (final (screenId, answers) in expected) [screenId, answers],
+        ],
+      );
+
+      test('without the tap event, the next screen_viewed reports the answers '
+          'for the screen they were given on', () async {
+        final analytics = await run([
+          track('screen_viewed', 'start'),
+          track('screen_viewed', 'experience'),
+          track('screen_viewed', 'fails', {
+            'experience': ['never'],
+          }),
+          track('flow_completed', 'fails', {
+            'experience': ['never'],
+          }),
+        ]);
+
+        expectReported(analytics, [
+          (
+            'experience',
+            {
+              'experience': ['never'],
+            },
+          ),
+        ]);
+        expect(analytics.answers.single.screenHtml, experienceHtml);
+        expect(analytics.order, [
+          'version:f-1:8',
+          'track:flow_started',
+          'track:screen_viewed',
+          'track:screen_viewed',
+          'answers:experience',
+          'track:screen_viewed',
+          'track:flow_completed',
+        ]);
+      });
+
+      test('answers given before the flow version is known are reported '
+          'again once it is noted, for the screen they were given on', () async {
+        final answers = {
+          'experience': ['never'],
+        };
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(analytics);
+        runtime.buildShellHtml(graph: flowGraphWith(), flowId: 'f-1');
+        for (final url in [
+          track('screen_viewed', 'start'),
+          track('screen_viewed', 'experience'),
+          track('screen_viewed', 'fails', answers),
+          track('screen_viewed', 'name', answers),
+        ]) {
+          await runtime.handleNavigationRequest(url);
+        }
+        // Handed over once, though the core cannot record it without a version
+        expectReported(analytics, [('experience', answers)]);
+
+        // A later load carries the version, and the next event reports the
+        // waiting answers once more, for the screen they were given on
+        runtime.buildShellHtml(graph: flowGraph, flowId: 'f-1');
+        await runtime.handleNavigationRequest(
+          track('action_tapped', 'name', answers),
+        );
+        await runtime.handleNavigationRequest(
+          track('flow_completed', 'name', answers),
+        );
+
+        expectReported(analytics, [
+          ('experience', answers),
+          ('experience', answers),
+        ]);
+      });
+
+      test(
+        'a tap event followed by screen_viewed reports the answers once',
+        () async {
+          final answers = {
+            'experience': ['never'],
+          };
+          final analytics = await run([
+            track('screen_viewed', 'start'),
+            track('screen_viewed', 'experience'),
+            track('action_tapped', 'experience', answers),
+            track('screen_viewed', 'fails', answers),
+          ]);
+
+          expectReported(analytics, [('experience', answers)]);
+          expect(analytics.order, [
+            'version:f-1:8',
+            'track:flow_started',
+            'track:screen_viewed',
+            'track:screen_viewed',
+            'answers:experience',
+            'track:action_tapped',
+            'track:screen_viewed',
+          ]);
+        },
+      );
+
+      test('a changed answer after going back reports again, an unchanged one '
+          'does not', () async {
+        final analytics = await run([
+          track('screen_viewed', 'experience'),
+          track('screen_viewed', 'fails', {
+            'experience': ['never'],
+          }),
+          track('screen_viewed', 'experience', {
+            'experience': ['never'],
+            'fails': ['time'],
+          }),
+          track('screen_viewed', 'fails', {
+            'experience': ['often'],
+            'fails': ['time'],
+          }),
+          track('flow_completed', 'fails', {
+            'experience': ['often'],
+            'fails': ['time'],
+          }),
+        ]);
+
+        expectReported(analytics, [
+          (
+            'experience',
+            {
+              'experience': ['never'],
+            },
+          ),
+          (
+            'fails',
+            {
+              'fails': ['time'],
+            },
+          ),
+          (
+            'experience',
+            {
+              'experience': ['often'],
+            },
+          ),
+        ]);
+      });
+
+      test('a question answered on the last screen is reported on '
+          'flow_completed', () async {
+        final analytics = await run([
+          track('screen_viewed', 'fails'),
+          track('flow_completed', 'fails', {
+            'fails': ['time', 'motivation'],
+          }),
+        ]);
+
+        expectReported(analytics, [
+          (
+            'fails',
+            {
+              'fails': ['time', 'motivation'],
+            },
+          ),
+        ]);
+        expect(analytics.order.sublist(analytics.order.length - 2), [
+          'answers:fails',
+          'track:flow_completed',
+        ]);
+      });
+
+      test(
+        'a question answered before flow_dismissed is reported on it',
+        () async {
+          final analytics = await run([
+            track('screen_viewed', 'experience'),
+            track('flow_dismissed', 'experience', {
+              'experience': ['often'],
+            }),
+          ]);
+
+          expectReported(analytics, [
+            (
+              'experience',
+              {
+                'experience': ['often'],
+              },
+            ),
+          ]);
+        },
+      );
+
+      test(
+        'a typed answer is handed to trackAnswers for its screen, which keeps '
+        'only authored choices',
+        () async {
+          final analytics = await run([
+            track('screen_viewed', 'name'),
+            track('flow_completed', 'name', {
+              'name': ['Ada'],
+            }),
+          ]);
+
+          final sent = analytics.answers.single;
+          expect(sent.screenId, 'name');
+          expect(sent.screenHtml, nameHtml);
+          expect(sent.answers, {
+            'name': ['Ada'],
+          });
+        },
+      );
+
+      test(
+        'answers restored from saved progress are not reported again',
+        () async {
+          final analytics = FakeFlowAnalytics();
+          final runtime = runtimeWith(analytics);
+          runtime.buildShellHtml(
+            graph: flowGraph,
+            flowId: 'f-1',
+            initialScreenId: 'fails',
+            initialAnswers: {
+              'experience': ['never'],
+            },
+          );
+
+          await runtime.handleNavigationRequest(
+            track('screen_viewed', 'fails', {
+              'experience': ['never'],
+            }),
+          );
+
+          expect(analytics.answers, isEmpty);
+        },
+      );
+    });
+
+    test(
+      'the requested paywall is noted before the host callback runs',
+      () async {
+        final analytics = FakeFlowAnalytics();
+        final runtime = runtimeWith(
+          analytics,
+          onShowPaywall: (_) async => analytics.order.add('callback'),
+        );
+
+        await runtime.handleNavigationRequest(
+          'coproduct-action:showPaywall?paywallId=pw_1',
+        );
+
+        expect(analytics.order, ['note:pw_1', 'callback']);
+      },
+    );
+  });
+
+  group('analytics failures', () {
+    test('a throwing noteFlowVersion is swallowed and reported', () {
+      final errors = <String>[];
+      final guarded = GuardedFlowAnalytics(
+        ThrowingFlowAnalytics(),
+        onError: errors.add,
+      );
+
+      expect(() => guarded.noteFlowVersion('f-1', 8), returnsNormally);
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('noteFlowVersion'));
+    });
+
+    test('the flow still boots and the host callback still runs', () async {
+      final shown = <String>[];
+      final runtime = FlowRuntime(
+        client: FakeCoproductClient(flows: {'f-1': graph}),
+        progressStore: LocalProgressStore(),
+        flowId: 'f-1',
+        flowVersion: 1,
+        analytics: GuardedFlowAnalytics(ThrowingFlowAnalytics()),
+        onShowPaywall: (id) async => shown.add(id),
+      );
+
+      final html = runtime.buildShellHtml(graph: graph, flowId: 'f-1');
+      final track = await runtime.handleNavigationRequest(
+        'coproduct-action:track?event=action_tapped&screenId=welcome',
+      );
+      await runtime.handleNavigationRequest(
+        'coproduct-action:showPaywall?paywallId=pw_1',
+      );
+
+      expect(html, isNotEmpty);
+      expect(track, FlowNavigationDecision.prevent);
+      expect(shown, ['pw_1']);
+    });
+  });
 }

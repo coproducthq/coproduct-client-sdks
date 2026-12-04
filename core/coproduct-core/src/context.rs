@@ -33,6 +33,7 @@ pub enum AttributeValue {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvaluationContext {
     targeting_key: String,
+    anonymous_id: Option<String>,
     sdk_context: HashMap<String, AttributeValue>,
     auto_populated: HashMap<String, AttributeValue>,
     developer: HashMap<String, AttributeValue>,
@@ -42,6 +43,7 @@ impl EvaluationContext {
     pub fn new(targeting_key: String) -> Self {
         Self {
             targeting_key,
+            anonymous_id: None,
             sdk_context: HashMap::new(),
             auto_populated: HashMap::new(),
             developer: HashMap::new(),
@@ -59,6 +61,7 @@ impl EvaluationContext {
         };
         Self {
             targeting_key,
+            anonymous_id: None,
             sdk_context: HashMap::new(),
             auto_populated: HashMap::new(),
             developer: attributes,
@@ -75,6 +78,7 @@ impl EvaluationContext {
         );
         Self {
             targeting_key: targeting_key.to_string(),
+            anonymous_id: None,
             sdk_context: HashMap::new(),
             auto_populated: HashMap::new(),
             developer,
@@ -83,6 +87,29 @@ impl EvaluationContext {
 
     pub fn targeting_key(&self) -> &str {
         &self.targeting_key
+    }
+
+    /// Attach the install's anonymous id. It never changes when the targeting
+    /// key does, which is what lets a rule bucket by install
+    pub fn with_anonymous_id(mut self, anonymous_id: impl Into<String>) -> Self {
+        self.anonymous_id = Some(anonymous_id.into());
+        self
+    }
+
+    /// The install's anonymous id, or the targeting key for a context built
+    /// without one
+    pub fn anonymous_id(&self) -> &str {
+        self.anonymous_id.as_deref().unwrap_or(&self.targeting_key)
+    }
+
+    /// Resolve a device or geo attribute from the SDK-owned layers only: the
+    /// auto-populated layer, then the server-derived SDK context. The developer
+    /// layer is skipped so an app attribute can never appear in an event
+    pub fn get_device_attribute(&self, name: &str) -> Option<AttributeValue> {
+        self.auto_populated
+            .get(name)
+            .or_else(|| self.sdk_context.get(name))
+            .cloned()
     }
 
     /// Resolve an attribute through the layered precedence developer over

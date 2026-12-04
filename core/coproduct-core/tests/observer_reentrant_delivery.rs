@@ -25,6 +25,7 @@ fn identity_gate() -> coproduct_core::snapshot::Flag {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     }];
     flag
 }

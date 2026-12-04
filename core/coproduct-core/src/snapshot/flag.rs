@@ -28,6 +28,30 @@ pub struct Flag {
     pub experiment: Option<serde_json::Value>,
 }
 
+/// The experiment a placement flag runs, as the platform snapshot names it. A
+/// user is in the test only when `rule_id` matched and served one of
+/// `arm_variation_keys`. Everyone else who sees an arm's paywall, for example
+/// through the fallthrough, is outside the test
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FlagExperiment {
+    pub id: String,
+    #[serde(rename = "ruleId")]
+    pub rule_id: String,
+    #[serde(rename = "armVariationKeys")]
+    pub arm_variation_keys: Vec<String>,
+}
+
+impl Flag {
+    /// The experiment this flag runs, when the snapshot carries one in a shape
+    /// this build reads. `experiment` stays raw JSON on the wire struct, so any
+    /// other shape reads as no experiment and never fails the snapshot
+    pub fn experiment_info(&self) -> Option<FlagExperiment> {
+        self.experiment
+            .as_ref()
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+    }
+}
+
 fn default_true() -> bool {
     true
 }

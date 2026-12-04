@@ -5,6 +5,7 @@ import '../attribute_value.dart';
 import '../client_backend.dart';
 import '../errors.dart';
 import '../evaluation_event.dart';
+import '../paywall/paywall_analytics.dart';
 import '../provider_state.dart';
 
 /// One stored flag value, tagged by the flag type the core would report.
@@ -200,7 +201,8 @@ final class _TypedSink<T> implements _Sink {
 /// It reproduces the client contract, not the evaluation engine. Identity is
 /// stored and never evaluated, and no targeting rules, segments, prerequisites,
 /// rollouts, or bucketing exist here
-final class InMemoryBackend implements CoproductClientBackend {
+final class InMemoryBackend
+    implements CoproductClientBackend, AnalyticsBackend {
   InMemoryBackend({this.anonymousId = 'test-anonymous-id'})
     : _targetingKey = anonymousId;
 
@@ -221,6 +223,20 @@ final class InMemoryBackend implements CoproductClientBackend {
   static const _reservedNames = {'user_id', 'targetingKey'};
 
   bool get isShutDown => _shutdown;
+
+  /// The last value [setAnalyticsEnabled] set. Starts on, the config default
+  bool analyticsEnabled = true;
+  final InMemoryPaywallAnalytics _paywallAnalytics = InMemoryPaywallAnalytics();
+  final InMemoryFlowAnalytics _flowAnalytics = InMemoryFlowAnalytics();
+
+  @override
+  void setAnalyticsEnabled(bool enabled) => analyticsEnabled = enabled;
+
+  @override
+  PaywallAnalytics get paywallAnalytics => _paywallAnalytics;
+
+  @override
+  FlowAnalytics get flowAnalytics => _flowAnalytics;
 
   /// Live registration count. Exists so a white-box test can prove that
   /// cancellation and shutdown release their entries: without it, deleting the
@@ -508,4 +524,70 @@ final class InMemoryBackend implements CoproductClientBackend {
   Future<void> pollNow() async {
     pollNowCallCount++;
   }
+}
+
+/// Records paywall events instead of sending them
+final class InMemoryPaywallAnalytics implements PaywallAnalytics {
+  final List<({String type, PaywallEventDetail detail})> events = [];
+  int _presentations = 0;
+
+  @override
+  PaywallPresentation? beginPresentation({
+    required String paywallId,
+    required int paywallVersion,
+    String? placementFlag,
+  }) => PaywallPresentation(
+    presentationId: 'presentation-${++_presentations}',
+    paywallId: paywallId,
+    paywallVersion: paywallVersion,
+    placementFlag: placementFlag,
+    variationKey: 'default',
+    entrySource: 'placement',
+  );
+
+  @override
+  void track(
+    PaywallPresentation presentation,
+    String eventType,
+    PaywallEventDetail detail,
+  ) => events.add((type: eventType, detail: detail));
+
+  @override
+  void flush() {}
+}
+
+/// Records onboarding events instead of sending them
+final class InMemoryFlowAnalytics implements FlowAnalytics {
+  final List<String> events = [];
+
+  @override
+  String? beginSession() => 'session';
+
+  @override
+  void track({
+    required String eventType,
+    required String sessionId,
+    String? flowId,
+    String? screenId,
+  }) => events.add(eventType);
+
+  @override
+  void noteFlowVersion(String flowId, int version) {}
+
+  @override
+  void notePaywallRequested(String paywallId) {}
+
+  @override
+  void notePlacementRead(String flagKey) {}
+
+  @override
+  void trackAnswers({
+    required String flowId,
+    required String screenId,
+    required String screenHtml,
+    required Map<String, List<String>> answers,
+  }) => events.add('answer_selected');
+
+  @override
+  void flush() {}
 }

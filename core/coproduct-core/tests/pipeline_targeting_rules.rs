@@ -13,6 +13,7 @@ fn rule_always_on() -> TargetingRule {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     }
 }
 
@@ -41,6 +42,7 @@ fn rule_walker_circuit_break_propagates() {
             variation: "on".to_string(),
         },
         description: None,
+        bucket_by: None,
     }];
     let snapshot = snapshot_with_flags(vec![flag]);
     let ctx = EvaluationContext::with_targeting_key("u1");
@@ -64,6 +66,7 @@ fn matched_rule_pointing_at_missing_variation_absorbs_to_off() {
             variation: "ghost".to_string(),
         },
         description: None,
+        bucket_by: None,
     }];
     let snapshot = snapshot_with_flags(vec![flag]);
     let ctx = EvaluationContext::with_targeting_key("u1");

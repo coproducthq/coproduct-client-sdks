@@ -5,6 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parking_lot::Mutex;
 use time::OffsetDateTime;
 
+use crate::analytics::answers::{MAX_OPTION_IDS, choice_options, is_option_id};
+use crate::analytics::assignment::AssignmentLog;
+use crate::analytics::buffer::{EventBuffer, MAX_BUFFERED_EVENTS};
+use crate::analytics::collector::{EventCollector, FlushOutcome, FlushTarget};
+use crate::analytics::event::{
+    PAYWALL_ACTIONS, PURCHASE_RESULTS, SdkEvent, bounded, bounded_purchase_id, event_type,
+};
 use crate::config::{CoproductConfig, validate_config};
 use crate::context::{AttributeValue, EvaluationContext};
 use crate::details::{FlagEvaluationDetails, Reason, build_details};
@@ -18,7 +25,7 @@ use crate::hooks::{
     EvaluationHook, EvaluationStage, FlagType, HookContext, HookHandle, HookRegistry,
 };
 use crate::identity::{cold_start_anonymous_id, generate_anonymous_id};
-use crate::identity_state::IdentityState;
+use crate::identity_state::{IdentityKind, IdentityState};
 use crate::identity_writer::IdentityWriter;
 use crate::observer::{
     CapturedDelivery, FlagValue, ObserverRegistry, ObserverSession, Subscription, TypedFlagObserver,
@@ -71,8 +78,14 @@ const KEY_TOTAL_LEN: usize = KEY_PREFIX.len() + KEY_BODY_LEN;
 /// into an error where it could reach logs
 const REDACTED_KEY_PREFIX: &str = "(redacted)";
 const DEFAULT_ENDPOINT: &str = "https://sdk.coproduct.app";
+/// Where analytics events go when the host sets no endpoint. A host that sets
+/// its own endpoint receives events there too
+const DEFAULT_EVENTS_ENDPOINT: &str = "https://events.coproduct.app";
 /// Consecutive poll failures before the provider moves from Retrying to Stale
 const RETRY_BUDGET: u32 = 5;
+/// How many flows' noted versions the client remembers. The oldest note goes
+/// first when a new flow arrives at the limit
+const MAX_NOTED_FLOW_VERSIONS: usize = 32;
 
 /// Validate one SDK key body character against the platform's Crockford base32
 /// alphabet. The platform's edge worker validates the body against
@@ -109,6 +122,8 @@ pub struct CoproductClient {
     /// Credentials and polling inputs shared with each `poll_now` invocation
     sdk_key: String,
     endpoint: String,
+    /// Base URL analytics batches are posted to
+    events_endpoint: String,
     user_agent: String,
     cache_dir: String,
     transport: Arc<dyn Transport>,
@@ -116,6 +131,11 @@ pub struct CoproductClient {
     in_flight: Arc<Mutex<bool>>,
     consecutive_failures: Arc<Mutex<u32>>,
     retry_budget: u32,
+    /// Records analytics events and sends them in batches
+    analytics: Arc<EventCollector>,
+    /// Flow versions the host read from each flow's own document, most
+    /// recently noted last, for flows the held snapshot does not carry
+    noted_flow_versions: Mutex<Vec<(String, i64)>>,
     /// Latched once `shutdown` runs so getters and the host poll loop can
     /// observe the terminal state. Repeated `shutdown` calls are no-ops. Shared
     /// into `PollContext` so an in-flight poll can re-check it after the network
@@ -262,6 +282,10 @@ impl CoproductClient {
             .endpoint
             .clone()
             .unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
+        let events_endpoint = config
+            .endpoint
+            .clone()
+            .unwrap_or_else(|| DEFAULT_EVENTS_ENDPOINT.to_string());
         let state = Arc::new(ProviderStateCell::new(initial_state));
         let in_flight = Arc::new(Mutex::new(false));
         let failures = Arc::new(Mutex::new(0));
@@ -273,6 +297,23 @@ impl CoproductClient {
         // provider starts Ready when a cached snapshot pre-warmed the slot and
         // NotReady otherwise, and reads serve the cache or developer defaults
         // until the first successful poll lands and transitions the state
+        let analytics_dir = (!cache_dir.is_empty()).then(|| {
+            std::path::PathBuf::from(&cache_dir)
+                .join("coproduct")
+                .join(crate::cache::key_scope(&sdk_key))
+        });
+        let analytics_buffer = match &analytics_dir {
+            Some(dir) => EventBuffer::open(dir.join("events.ndjson"), MAX_BUFFERED_EVENTS),
+            None => EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
+        };
+        let assignment_log = match &analytics_dir {
+            Some(dir) => AssignmentLog::open(dir.join("assignments.json")),
+            None => AssignmentLog::in_memory(),
+        };
+        let analytics = Arc::new(
+            EventCollector::new(config.analytics_enabled, analytics_buffer)
+                .with_assignment_log(assignment_log),
+        );
         Ok(Arc::new(CoproductClient {
             observers: ObserverRegistry::new(),
             coordinator: TransitionCoordinator::new(),
@@ -285,6 +326,7 @@ impl CoproductClient {
             identity_writer,
             sdk_key,
             endpoint,
+            events_endpoint,
             user_agent,
             cache_dir,
             transport,
@@ -292,6 +334,8 @@ impl CoproductClient {
             in_flight,
             consecutive_failures: failures,
             retry_budget,
+            analytics,
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         }))
     }
@@ -502,6 +546,9 @@ impl CoproductClient {
                 // A repeated shutdown is a no-op and allocates no revision
                 return None;
             }
+            // A replacement client opens the same event file, so this client
+            // stops writing it
+            self.analytics.close();
             Some(self.observers.take_all())
         });
         let Some((_revision, ended)) = committed else {
@@ -555,6 +602,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(store)),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -562,6 +610,11 @@ impl CoproductClient {
             in_flight: Arc::new(Mutex::new(false)),
             consecutive_failures: Arc::new(Mutex::new(0)),
             retry_budget: RETRY_BUDGET,
+            analytics: Arc::new(EventCollector::new(
+                false,
+                EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
+            )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -591,6 +644,10 @@ impl CoproductClient {
             return Ok(());
         };
         result?;
+        let identified = self.stamped(event_type::IDENTIFY);
+        if identified.user_id.is_some() {
+            self.analytics.track(identified);
+        }
         // Reconciling is a lifecycle event, not a provider state. The state cell is
         // deliberately left alone here and in the other identity mutators: a
         // return-to-Ready afterward would clobber a Retrying / Stale a concurrent
@@ -742,6 +799,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -749,6 +807,11 @@ impl CoproductClient {
             in_flight: Arc::new(Mutex::new(false)),
             consecutive_failures: Arc::new(Mutex::new(0)),
             retry_budget: RETRY_BUDGET,
+            analytics: Arc::new(EventCollector::new(
+                false,
+                EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
+            )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -886,6 +949,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -893,6 +957,11 @@ impl CoproductClient {
             in_flight: Arc::new(Mutex::new(false)),
             consecutive_failures: Arc::new(Mutex::new(0)),
             retry_budget: RETRY_BUDGET,
+            analytics: Arc::new(EventCollector::new(
+                false,
+                EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
+            )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -912,6 +981,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir: String::new(),
             transport: Arc::new(NoopTransport),
@@ -919,6 +989,11 @@ impl CoproductClient {
             in_flight: Arc::new(Mutex::new(false)),
             consecutive_failures: Arc::new(Mutex::new(0)),
             retry_budget: RETRY_BUDGET,
+            analytics: Arc::new(EventCollector::new(
+                false,
+                EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
+            )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -1054,7 +1129,7 @@ impl CoproductClient {
             default_value,
             variant: meta.variant,
             reason: meta.reason,
-            rule_id: None,
+            rule_id: meta.rule_id,
             error_code: meta.error_code,
             evaluated_at: OffsetDateTime::now_utc(),
         };
@@ -1083,6 +1158,7 @@ impl CoproductClient {
             let ctx = ctx.with_value(FlagValue::String(value.clone()));
             fire_terminal_stages(&self.hooks, ctx, meta.error_code);
         }
+        self.log_assignment_if_placement(&key);
         self.emit_event(
             key,
             FlagType::String,
@@ -1332,12 +1408,13 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::Bool, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| match v {
             VariationValue::Bool(b) => Ok(b),
             _ => Err(()),
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 
@@ -1365,6 +1442,7 @@ impl CoproductClient {
             let ctx = ctx.with_value(FlagValue::String(details.value.clone()));
             fire_terminal_stages(&self.hooks, ctx, meta.error_code);
         }
+        self.log_assignment_if_placement(&key);
         self.emit_event(
             key,
             FlagType::String,
@@ -1384,12 +1462,13 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::String, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| match v {
             VariationValue::String(s) => Ok(s),
             _ => Err(()),
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 
@@ -1429,12 +1508,13 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::Number, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| match v {
             VariationValue::Number(n) => crate::eval::number_to_int(n).ok_or(()),
             _ => Err(()),
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 
@@ -1473,12 +1553,13 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::Number, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| match v {
             VariationValue::Number(n) => Ok(n),
             _ => Err(()),
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 
@@ -1525,12 +1606,13 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::Json, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| match v {
             VariationValue::Json(j) => Ok(j),
             _ => Err(()),
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 
@@ -1577,11 +1659,12 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::StringList, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| {
             v.as_string_list().ok_or(())
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 
@@ -1628,11 +1711,12 @@ impl CoproductClient {
         let ctx = self.build_evaluation_context();
         let outcome = evaluate(snapshot.as_deref(), key, RequestedType::NumberList, &ctx);
         let outcome_reason = outcome.reason;
+        let rule_id = outcome.rule_id.clone();
         let value = resolve_variation(snapshot.as_deref(), key, outcome.variation_key.as_deref());
         let details = build_details(key.to_string(), outcome, value, default, |v| {
             v.as_number_list().ok_or(())
         });
-        let meta = meta_from_details(outcome_reason, &details);
+        let meta = meta_from_details(outcome_reason, rule_id, &details);
         (details, meta)
     }
 }
@@ -1758,6 +1842,7 @@ impl CoproductClient {
             identity_writer: Arc::new(IdentityWriter::new(Arc::new(NoopSecureStore))),
             sdk_key: String::new(),
             endpoint: DEFAULT_ENDPOINT.to_string(),
+            events_endpoint: DEFAULT_EVENTS_ENDPOINT.to_string(),
             user_agent: String::new(),
             cache_dir,
             transport: Arc::new(NoopTransport),
@@ -1765,6 +1850,11 @@ impl CoproductClient {
             in_flight: Arc::new(Mutex::new(false)),
             consecutive_failures: Arc::new(Mutex::new(0)),
             retry_budget: RETRY_BUDGET,
+            analytics: Arc::new(EventCollector::new(
+                false,
+                EventBuffer::in_memory(MAX_BUFFERED_EVENTS),
+            )),
+            noted_flow_versions: Mutex::new(Vec::new()),
             shutdown: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -1785,6 +1875,7 @@ struct EvalMeta {
     variant: Option<String>,
     reason: EventReason,
     error_code: Option<EvaluationErrorCode>,
+    rule_id: Option<String>,
 }
 
 /// Build event metadata for a plain getter from the pipeline outcome and whether
@@ -1793,14 +1884,14 @@ struct EvalMeta {
 /// caller default, so the event reports the error with no variant rather than a
 /// targeting match that never delivered its variant. This mirrors the detail
 /// getters, so `get_bool` and `get_bool_details` emit the same event for the same
-/// evaluation. The matched rule id is not carried on the outcome, so `rule_id`
-/// stays `None`
+/// evaluation. The matched rule id comes from the outcome
 fn meta_for(outcome: &crate::pipeline::EvaluationOutcome, projected: bool) -> EvalMeta {
     if let Some(code) = outcome.error_code {
         return EvalMeta {
             variant: None,
             reason: EventReason::Error,
             error_code: Some(code),
+            rule_id: None,
         };
     }
     if !projected {
@@ -1808,12 +1899,14 @@ fn meta_for(outcome: &crate::pipeline::EvaluationOutcome, projected: bool) -> Ev
             variant: None,
             reason: EventReason::Error,
             error_code: Some(EvaluationErrorCode::TypeMismatch),
+            rule_id: None,
         };
     }
     EvalMeta {
         variant: outcome.variation_key.clone(),
         reason: map_reason(outcome.reason),
         error_code: None,
+        rule_id: outcome.rule_id.clone(),
     }
 }
 
@@ -1826,18 +1919,20 @@ fn meta_for(outcome: &crate::pipeline::EvaluationOutcome, projected: bool) -> Ev
 /// no variant on an error
 fn meta_from_details<T>(
     outcome_reason: EvaluationReason,
+    rule_id: Option<String>,
     details: &FlagEvaluationDetails<T>,
 ) -> EvalMeta {
     let error_code = error_code_from_details(details);
-    let (reason, variant) = if error_code.is_some() {
-        (EventReason::Error, None)
+    let (reason, variant, rule_id) = if error_code.is_some() {
+        (EventReason::Error, None, None)
     } else {
-        (map_reason(outcome_reason), details.variant.clone())
+        (map_reason(outcome_reason), details.variant.clone(), rule_id)
     };
     EvalMeta {
         variant,
         reason,
         error_code,
+        rule_id,
     }
 }
 
@@ -1916,4 +2011,408 @@ fn resolve_variation(
         .iter()
         .find(|v| v.key == variation_key)
         .map(|v| v.value.clone())
+}
+
+/// A paywall shown to the user, kept by the wrapper for the life of the view.
+/// `presentation_id`, `variation_key`, `experiment_id` and `paywall_version`
+/// also ride on the purchase request
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaywallPresentation {
+    pub presentation_id: String,
+    pub paywall_id: String,
+    pub paywall_version: i64,
+    pub placement_flag: Option<String>,
+    pub variation_key: String,
+    pub experiment_id: Option<String>,
+    pub entry_source: String,
+}
+
+/// What one paywall event adds to the presentation it belongs to
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PaywallEventDetail {
+    pub action_id: Option<String>,
+    pub package_key: Option<String>,
+    pub product_id: Option<String>,
+    pub transaction_id: Option<String>,
+    pub purchase_result: Option<String>,
+    pub duration_ms: Option<u32>,
+}
+
+const DEFAULT_VARIATION_KEY: &str = "default";
+
+impl CoproductClient {
+    /// Turn analytics collection on or off. Off empties what was waiting to send
+    pub fn set_analytics_enabled(&self, enabled: bool) {
+        if self.is_shutdown() {
+            return;
+        }
+        self.analytics.set_enabled(enabled);
+    }
+
+    /// Send waiting events when a flush is due. Safe to call after every tracked
+    /// event, because the collector decides whether a request goes out
+    pub async fn flush_events(&self) -> FlushOutcome {
+        if self.is_shutdown() {
+            return FlushOutcome::Disabled;
+        }
+        self.analytics
+            .flush(&FlushTarget {
+                endpoint: self.events_endpoint.clone(),
+                sdk_key: self.sdk_key.clone(),
+                user_agent: self.user_agent.clone(),
+                transport: self.transport.clone(),
+            })
+            .await
+    }
+
+    /// A new id for one run through an onboarding flow
+    pub fn begin_flow_session(&self) -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    /// Record an onboarding event. A type outside the five flow types is
+    /// ignored. The flow version comes from the held snapshot, or else from
+    /// the version noted for the flow
+    pub fn track_flow_event(
+        &self,
+        event_type: &str,
+        session_id: &str,
+        flow_id: Option<&str>,
+        screen_id: Option<&str>,
+    ) {
+        if self.is_shutdown() || !event_type::FLOW_EVENTS.contains(&event_type) {
+            return;
+        }
+        let mut event = self.stamped(event_type);
+        event.session_id = bounded(session_id);
+        event.flow_id = flow_id.and_then(bounded);
+        event.flow_version = flow_id.and_then(|id| self.flow_version(id));
+        event.screen_id = screen_id.and_then(bounded);
+        self.analytics.track(event);
+    }
+
+    /// Record the choices a user made on one onboarding screen as
+    /// `answer_selected`, one event per question. A value travels only when the
+    /// screen's HTML authors it as a choice option for that question, so typed
+    /// text never leaves the device. The event carries no user, session or
+    /// device field
+    pub fn track_flow_answers(
+        &self,
+        flow_id: &str,
+        screen_id: &str,
+        screen_html: &str,
+        answers: &HashMap<String, Vec<String>>,
+    ) {
+        if self.is_shutdown() || !self.analytics.is_enabled() {
+            return;
+        }
+        let (Some(flow), Some(screen)) = (bounded(flow_id), bounded(screen_id)) else {
+            return;
+        };
+        let Some(flow_version) = self.flow_version(flow_id) else {
+            return;
+        };
+        let variation_key = self
+            .analytics
+            .assignments()
+            .flow_variation(flow_id)
+            .and_then(|key| bounded(&key))
+            .unwrap_or_else(|| DEFAULT_VARIATION_KEY.to_string());
+        let options = choice_options(screen_html);
+        let mut keys: Vec<&String> = answers.keys().collect();
+        keys.sort();
+        for key in keys {
+            let Some(authored) = options.get(key) else {
+                continue;
+            };
+            let mut option_ids: Vec<String> = Vec::new();
+            for value in &answers[key] {
+                if option_ids.len() < MAX_OPTION_IDS
+                    && authored.contains(value)
+                    && is_option_id(value)
+                    && !option_ids.contains(value)
+                {
+                    option_ids.push(value.clone());
+                }
+            }
+            if option_ids.is_empty() {
+                continue;
+            }
+            let mut event = SdkEvent::new(event_type::ANSWER_SELECTED, "");
+            event.flow_id = Some(flow.clone());
+            event.flow_version = Some(flow_version);
+            event.variation_key = Some(variation_key.clone());
+            event.screen_id = Some(screen.clone());
+            event.option_ids = Some(option_ids);
+            self.analytics.track(event);
+        }
+    }
+
+    /// Remember the version of a flow the host loaded from the flow's own
+    /// document, so its onboarding events carry `flow_version` when the held
+    /// snapshot does not list the flow. A version in the snapshot still wins.
+    /// A negative version, or a flow id outside the event field bounds, is
+    /// ignored. The note lives in memory only, so the host notes the version
+    /// each time it loads the flow
+    pub fn note_flow_version(&self, flow_id: &str, version: i64) {
+        if version < 0 || bounded(flow_id).is_none() {
+            return;
+        }
+        let mut noted = self.noted_flow_versions.lock();
+        noted.retain(|(id, _)| id != flow_id);
+        if noted.len() >= MAX_NOTED_FLOW_VERSIONS {
+            noted.remove(0);
+        }
+        noted.push((flow_id.to_string(), version));
+    }
+
+    /// Note that onboarding asked the host to show this paywall, so the next
+    /// presentation of it records `entry_source = onboarding`
+    pub fn note_paywall_requested(&self, paywall_id: &str) {
+        self.analytics.note_paywall_requested(paywall_id);
+    }
+
+    /// Start one paywall view: make its `presentation_id`, resolve the variation
+    /// the placement flag serves, and queue `paywall_impression`. The tags come
+    /// back even while collection is off, because a purchase carries them
+    pub fn begin_paywall_presentation(
+        &self,
+        paywall_id: &str,
+        paywall_version: i64,
+        placement_flag: Option<&str>,
+    ) -> PaywallPresentation {
+        let (variation_key, experiment_id) = match placement_flag {
+            Some(flag) => {
+                let (variation_key, experiment_id) = self.placement_variant(flag);
+                if let Some(flag) = bounded(flag) {
+                    self.analytics.assignments().note_placement(&flag);
+                }
+                self.log_assignment(flag, &variation_key, experiment_id.clone());
+                (variation_key, experiment_id)
+            }
+            None => (DEFAULT_VARIATION_KEY.to_string(), None),
+        };
+        let presentation = PaywallPresentation {
+            presentation_id: uuid::Uuid::new_v4().to_string(),
+            paywall_id: paywall_id.to_string(),
+            paywall_version: paywall_version.max(0),
+            placement_flag: placement_flag.and_then(bounded),
+            variation_key,
+            experiment_id,
+            entry_source: if self.analytics.take_paywall_entry(paywall_id) {
+                "onboarding".to_string()
+            } else {
+                "placement".to_string()
+            },
+        };
+        self.track_paywall_event(
+            &presentation,
+            event_type::PAYWALL_IMPRESSION,
+            &PaywallEventDetail::default(),
+        );
+        presentation
+    }
+
+    /// Record a paywall event for a presentation. A type outside the four
+    /// paywall types is ignored
+    pub fn track_paywall_event(
+        &self,
+        presentation: &PaywallPresentation,
+        event_type: &str,
+        detail: &PaywallEventDetail,
+    ) {
+        if self.is_shutdown() || !event_type::PAYWALL_EVENTS.contains(&event_type) {
+            return;
+        }
+        let mut event = self.stamped(event_type);
+        event.presentation_id = Some(presentation.presentation_id.clone());
+        event.paywall_id = bounded(&presentation.paywall_id);
+        event.paywall_version = Some(presentation.paywall_version);
+        event.placement_flag = presentation.placement_flag.clone();
+        event.variation_key = bounded(&presentation.variation_key);
+        event.experiment_id = presentation.experiment_id.clone();
+        event.entry_source = Some(presentation.entry_source.clone());
+        event.package_key = detail.package_key.as_deref().and_then(bounded);
+        match event_type {
+            event_type::PAYWALL_ACTION_TAPPED => {
+                event.action_id = detail
+                    .action_id
+                    .as_deref()
+                    .filter(|id| PAYWALL_ACTIONS.contains(id))
+                    .map(str::to_string);
+            }
+            event_type::PURCHASE_RESULT => {
+                event.product_id = detail.product_id.as_deref().and_then(bounded_purchase_id);
+                event.transaction_id = detail
+                    .transaction_id
+                    .as_deref()
+                    .and_then(bounded_purchase_id);
+                event.purchase_result = detail
+                    .purchase_result
+                    .as_deref()
+                    .filter(|result| PURCHASE_RESULTS.contains(result))
+                    .map(str::to_string);
+            }
+            event_type::PAYWALL_CLOSED => {
+                event.properties = detail
+                    .duration_ms
+                    .map(|ms| serde_json::json!({ "duration_ms": ms }));
+            }
+            _ => {}
+        }
+        self.analytics.track(event);
+    }
+
+    /// The version of a flow: the held snapshot's entry when it has the flow,
+    /// otherwise the version last noted from the flow's own document
+    fn flow_version(&self, flow_id: &str) -> Option<i64> {
+        let from_snapshot = self.current_snapshot().and_then(|snapshot| {
+            let entry = snapshot.onboarding_flows.get(flow_id)?;
+            i64::try_from(entry.version).ok()
+        });
+        from_snapshot.or_else(|| {
+            self.noted_flow_versions
+                .lock()
+                .iter()
+                .find(|(id, _)| id == flow_id)
+                .map(|(_, version)| *version)
+        })
+    }
+
+    /// The variation a placement flag serves, and the experiment id when this
+    /// user is in the flag's experiment. A flag that does not resolve reads as
+    /// `default`. The user is in the experiment only when the experiment's own
+    /// rule served the variation and the variation is one of its arms. A user
+    /// who reaches an arm's paywall any other way, such as the fallthrough that
+    /// shows the control to everyone outside the test, gets no experiment id,
+    /// so the readout never counts them. An `experiment.id` that is not a UUID
+    /// is ignored, because the server refuses an event whose `experiment_id` is
+    /// not one. This uses the non-emitting resolution path, so it fires no hook
+    /// and no evaluation event
+    fn placement_variant(&self, flag_key: &str) -> (String, Option<String>) {
+        let (details, meta) = self.resolve_string_details(flag_key, String::new());
+        let served = details.variant.filter(|_| details.error_code.is_none());
+        let variation = served
+            .as_deref()
+            .and_then(bounded)
+            .unwrap_or_else(|| DEFAULT_VARIATION_KEY.to_string());
+        let experiment_id = served
+            .zip(meta.rule_id)
+            .and_then(|(served, rule_id)| {
+                let snapshot = self.current_snapshot()?;
+                let experiment = snapshot.flags.get(flag_key)?.experiment_info()?;
+                let participant = experiment.rule_id == rule_id
+                    && experiment
+                        .arm_variation_keys
+                        .iter()
+                        .any(|key| *key == served);
+                participant.then_some(experiment.id)
+            })
+            .and_then(|id| uuid::Uuid::parse_str(&id).ok())
+            .map(|id| id.to_string());
+        (variation, experiment_id)
+    }
+
+    /// Note that the host read `flag_key` to choose the onboarding flow or
+    /// paywall it shows. The flag joins the placement flags this install
+    /// remembers, so every later host read of it logs too, and this read logs
+    /// `assignment` once per snapshot version. When the flag serves a flow, the
+    /// flow's answers carry the variation that served it
+    pub fn note_placement_read(&self, flag_key: &str) {
+        if self.is_shutdown() || bounded(flag_key).is_none() {
+            return;
+        }
+        self.analytics.assignments().note_placement(flag_key);
+        let (variation_key, experiment_id) = self.placement_variant(flag_key);
+        let (details, _meta) = self.resolve_string_details(flag_key, String::new());
+        if details.error_code.is_none() && !details.value.is_empty() {
+            self.analytics
+                .assignments()
+                .link_flow(&details.value, &variation_key);
+        }
+        self.log_assignment(flag_key, &variation_key, experiment_id);
+    }
+
+    /// Log `assignment` for a host read of a flag a placement read named
+    fn log_assignment_if_placement(&self, flag_key: &str) {
+        if !self.analytics.is_enabled() || !self.analytics.assignments().is_placement(flag_key) {
+            return;
+        }
+        let (variation_key, experiment_id) = self.placement_variant(flag_key);
+        self.log_assignment(flag_key, &variation_key, experiment_id);
+    }
+
+    /// Queue `assignment` unless this install already sent it for this flag,
+    /// variation and snapshot version. Nothing is logged without a snapshot,
+    /// because the read served the caller's default and not an arm
+    fn log_assignment(&self, flag_key: &str, variation_key: &str, experiment_id: Option<String>) {
+        if self.is_shutdown() || !self.analytics.is_enabled() {
+            return;
+        }
+        let Some(snapshot) = self.current_snapshot() else {
+            return;
+        };
+        let Some(placement_flag) = bounded(flag_key) else {
+            return;
+        };
+        let anonymous_id = self.identity.lock().original_anonymous_id().to_string();
+        if !self.analytics.assignments().first_assignment(
+            snapshot.version,
+            &anonymous_id,
+            &placement_flag,
+            variation_key,
+        ) {
+            return;
+        }
+        // Collection can switch off between the check above and the mark. The
+        // switch-off clears what was sent, so clear again and let a later read log
+        if !self.analytics.is_enabled() {
+            self.analytics.assignments().forget_logged();
+            return;
+        }
+        let mut event = self.stamped(event_type::ASSIGNMENT);
+        event.placement_flag = Some(placement_flag);
+        event.variation_key = bounded(variation_key);
+        event.experiment_id = experiment_id;
+        self.analytics.track(event);
+    }
+
+    /// A new event stamped with this install's identity and device context
+    fn stamped(&self, event_type: &str) -> SdkEvent {
+        let (anonymous_id, user_id) = {
+            let identity = self.identity.lock();
+            (
+                identity.original_anonymous_id().to_string(),
+                (identity.kind() == IdentityKind::Identified)
+                    .then(|| identity.targeting_key().to_string()),
+            )
+        };
+        let context = self.build_evaluation_context();
+        let text = |name: &str| -> Option<String> {
+            match context.get_device_attribute(name) {
+                Some(AttributeValue::String(value)) => bounded(&value),
+                Some(AttributeValue::Number(value)) => bounded(&format!("{value}")),
+                _ => None,
+            }
+        };
+        let mut event = SdkEvent::new(event_type, &anonymous_id);
+        event.user_id = user_id.as_deref().and_then(bounded);
+        event.platform = text("platform");
+        event.os_version = text("os_version");
+        event.device_type = text("device_type").filter(|v| v == "phone" || v == "tablet");
+        event.app_version = text("app_version");
+        event.app_build = text("app_build");
+        event.network_type = text("network_type");
+        event.timezone = text("timezone");
+        event.locale = text("locale");
+        event.utm_source = text("utm_source");
+        event.utm_medium = text("utm_medium");
+        event.utm_campaign = text("utm_campaign");
+        event.sdk_version = self
+            .user_agent
+            .split_once('/')
+            .and_then(|(_, version)| version.split(' ').next())
+            .and_then(bounded);
+        event
+    }
 }

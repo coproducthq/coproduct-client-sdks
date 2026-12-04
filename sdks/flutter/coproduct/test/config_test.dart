@@ -11,7 +11,12 @@ void main() {
     expect(c.endpoint, isNull);
     expect(c.pollOnForeground, isTrue);
     expect(c.apiBaseUrl, isNull);
+    expect(c.analyticsEnabled, isTrue);
     expect(const CoproductConfig(), const CoproductConfig());
+    expect(
+      const CoproductConfig(analyticsEnabled: false),
+      isNot(const CoproductConfig()),
+    );
     expect(
       const CoproductConfig(pollOnForeground: false),
       isNot(const CoproductConfig()),

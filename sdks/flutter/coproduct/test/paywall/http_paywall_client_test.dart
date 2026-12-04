@@ -393,4 +393,93 @@ void main() {
     expect(transaction!.containsKey('signed_transaction'), isFalse);
     expect(transaction!.containsKey('purchase_token'), isFalse);
   });
+
+  group('recordPurchaseWithAttribution', () {
+    Future<Map<String, dynamic>> sentBody(
+      Future<void> Function(HttpPaywallClient client) call,
+    ) async {
+      late Map<String, dynamic> body;
+      final client = HttpPaywallClient(
+        sdkKey: 'cpk_mob_test',
+        httpClient: MockClient((request) async {
+          expect(
+            request.url.toString(),
+            'https://api.coproduct.app/v1/purchases',
+          );
+          body = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'entitlements': <Object>[]}), 200);
+        }),
+      );
+      await call(client);
+      return body;
+    }
+
+    Future<void> record(HttpPaywallClient client, PurchaseAttribution? a) =>
+        client.recordPurchaseWithAttribution(
+          appUserId: 'anon-1',
+          platform: 'IOS',
+          storeProductId: 'premium_monthly',
+          storeTransactionId: 'tx-1',
+          purchaseDate: DateTime.utc(2026, 11, 19),
+          attribution: a,
+        );
+
+    test('sends the attribution fields', () async {
+      final body = await sentBody(
+        (client) => record(
+          client,
+          const PurchaseAttribution(
+            paywallId: 'pw_1',
+            paywallVersion: 4,
+            presentationId: 'pres-1',
+            variationKey: 'v2',
+            experimentId: 'exp-1',
+          ),
+        ),
+      );
+      expect(body['anonymous_id'], 'anon-1');
+      expect(body['paywall_id'], 'pw_1');
+      expect(body['paywall_version'], 4);
+      expect(body['presentation_id'], 'pres-1');
+      expect(body['variation_key'], 'v2');
+      expect(body['experiment_id'], 'exp-1');
+    });
+
+    test('omits experiment_id when there is none', () async {
+      final body = await sentBody(
+        (client) => record(
+          client,
+          const PurchaseAttribution(
+            paywallId: 'pw_1',
+            paywallVersion: 4,
+            presentationId: 'pres-1',
+            variationKey: 'default',
+          ),
+        ),
+      );
+      expect(body.containsKey('experiment_id'), isFalse);
+      expect(body['variation_key'], 'default');
+    });
+
+    test('recordPurchaseWithProof sends no attribution fields', () async {
+      final body = await sentBody(
+        (client) => client.recordPurchaseWithProof(
+          appUserId: 'anon-1',
+          platform: 'IOS',
+          storeProductId: 'premium_monthly',
+          storeTransactionId: 'tx-1',
+          purchaseDate: DateTime.utc(2026, 11, 19),
+        ),
+      );
+      for (final key in [
+        'paywall_id',
+        'paywall_version',
+        'presentation_id',
+        'variation_key',
+        'experiment_id',
+      ]) {
+        expect(body.containsKey(key), isFalse, reason: key);
+      }
+    });
+  });
 }
