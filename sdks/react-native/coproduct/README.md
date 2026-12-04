@@ -723,11 +723,18 @@ Paywall events:
 The SDK does not persist the choice. Store the user's consent yourself and pass it on every launch.
 
 ```typescript
-const client = await Coproduct.initialize(sdkKey, {
-  analyticsEnabled: userHasConsented,
-});
+import Coproduct from '@coproduct/react-native-sdk';
 
-// Later, when the user changes the choice
+export async function startCoproduct(sdkKey: string, userHasConsented: boolean) {
+  return Coproduct.initialize(sdkKey, {
+    analyticsEnabled: userHasConsented,
+  });
+}
+```
+
+Later, when the user changes the choice:
+
+```typescript
 client.setAnalyticsEnabled(false);
 ```
 
@@ -746,12 +753,26 @@ Purchases are attributed to the paywall view (`paywall_id`, `paywall_version`, `
 Pass `placementFlag` to the paywall, with the key of the flag that chose it. Impressions and purchases then carry the variation and experiment the user saw.
 
 ```tsx
-<CoproductPaywall
-  paywallId={paywallId}
-  sdkKey={sdkKey}
-  placementFlag="main-paywall"
-  onDismiss={close}
-/>
+import { CoproductPaywall } from '@coproduct/react-native-sdk/paywall';
+
+interface MainPaywallProps {
+  paywallId: string;
+  sdkKey: string;
+  platformScript: string;
+  onClose: () => void;
+}
+
+export function MainPaywall({ paywallId, sdkKey, platformScript, onClose }: MainPaywallProps) {
+  return (
+    <CoproductPaywall
+      paywallId={paywallId}
+      sdkKey={sdkKey}
+      platformScriptJs={platformScript}
+      placementFlag="main-paywall"
+      onDismiss={onClose}
+    />
+  );
+}
 ```
 
 ### **Custom onboarding adapters**
