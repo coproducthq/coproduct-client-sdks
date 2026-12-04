@@ -60,6 +60,9 @@ class CoproductPaywall(context: Context) : FrameLayout(context) {
     // caller-owned, so its connection is the caller's to end
     private var ownedBridge: PlayBillingPaywallBridge? = null
 
+    // Kept so teardown can report paywall_closed
+    private var runtime: PaywallRuntime? = null
+
     /**
      * Boots this paywall session. activity is required because
      * PlayBillingPaywallBridge's launchBillingFlow needs an Activity to
@@ -75,6 +78,9 @@ class CoproductPaywall(context: Context) : FrameLayout(context) {
      * anything else another person could derive). When it is omitted and
      * the SDK is not initialized, [onLoadError] is called with
      * [PAYWALL_MISSING_APP_USER_ID_MESSAGE] and nothing is loaded.
+     * @param placementFlag the placement flag [paywallId] was read from. Pass
+     * it so the paywall's events and purchases record which variation and
+     * experiment the user saw.
      */
     fun load(
         activity: Activity,
@@ -89,6 +95,7 @@ class CoproductPaywall(context: Context) : FrameLayout(context) {
         onDismiss: (() -> Unit)? = null,
         client: PaywallClient? = null,
         bridge: NativePaywallBridge? = null,
+        placementFlag: String? = null,
     ) {
         scope.launch {
             val resolvedAppUserId = resolvePaywallAppUserId(appUserId)
@@ -159,7 +166,10 @@ class CoproductPaywall(context: Context) : FrameLayout(context) {
                     onPurchaseError?.invoke(error)
                 },
                 onDismiss = onDismiss,
+                analytics = FfiPaywallAnalytics(),
+                placementFlag = placementFlag,
             )
+            this@CoproductPaywall.runtime = runtime
 
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -255,6 +265,8 @@ class CoproductPaywall(context: Context) : FrameLayout(context) {
      * reference to this View may each call this.
      */
     fun destroy() {
+        runtime?.close()
+        runtime = null
         webView?.destroy()
         webView = null
         ownedBridge?.close()

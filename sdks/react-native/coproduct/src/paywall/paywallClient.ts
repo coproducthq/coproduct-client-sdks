@@ -1,5 +1,6 @@
 import type { Entitlement } from './models/entitlement';
 import type { PaywallSnapshot } from './models/paywallSnapshot';
+import type { PurchaseAttribution } from './paywallAnalytics';
 
 // Thrown by any PaywallClient method whose HTTP response is not 2xx. Carries
 // the server's own error code when the response body has one, so
@@ -63,4 +64,38 @@ export interface PaywallClient {
 
   // POST /v1/identify. Throws PaywallServerError on a non-2xx response.
   identify(args: { appUserId: string; targetingKey: string }): Promise<void>;
+}
+
+/**
+ * A PaywallClient that can send the paywall view a purchase came from, so
+ * revenue is credited to the variation the user saw. A separate interface, so
+ * a PaywallClient written before attribution existed keeps type-checking and
+ * the runtime falls back to the plain proof call for it.
+ */
+export interface AttributedPaywallClient extends PaywallClient {
+  /**
+   * POST /v1/purchases with the store's proof and the paywall view the
+   * purchase came from. Throws PaywallServerError on a non-2xx response.
+   */
+  recordPurchaseWithAttribution(args: {
+    appUserId: string;
+    platform: string;
+    storeProductId: string;
+    storeTransactionId: string;
+    purchaseDate: Date;
+    expiresDate?: Date;
+    signedTransaction?: string;
+    purchaseToken?: string;
+    attribution?: PurchaseAttribution;
+  }): Promise<Entitlement[]>;
+}
+
+/** Whether client can send purchase attribution. */
+export function isAttributedPaywallClient(
+  client: PaywallClient
+): client is AttributedPaywallClient {
+  return (
+    typeof (client as Partial<AttributedPaywallClient>)
+      .recordPurchaseWithAttribution === 'function'
+  );
 }

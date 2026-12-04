@@ -21,3 +21,4 @@ export {
 export type { OnboardingFlowGraph } from './models/onboardingFlowGraph';
 export type { Screen } from './models/screen';
 export type { Transition } from './models/transition';
+export type { FlowAnalytics } from '../paywall/paywallAnalytics';

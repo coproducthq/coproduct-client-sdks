@@ -51,19 +51,11 @@ extract_types() {
     done
 }
 ACTUAL_TYPES="$(extract_types | sort | tr '\n' ' ')"
-WANTED_TYPES="NSPrivacyCollectedDataTypeDeviceID NSPrivacyCollectedDataTypePurchaseHistory NSPrivacyCollectedDataTypeUserID "
-HAS_COARSE=false
-case " $ACTUAL_TYPES" in
-    *" NSPrivacyCollectedDataTypeCoarseLocation "*) HAS_COARSE=true ;;
-esac
-
-# The collect endpoint stores a country, which is Coarse Location
-if grep -rqF 'v1/collect' "$IOS/Sources"; then
-    [[ "$HAS_COARSE" == true ]] || fail "collect without coarse location"
-else
-    [[ "$ACTUAL_TYPES" == "$WANTED_TYPES" ]] \
-        || fail "collected data types are '$ACTUAL_TYPES', expected '$WANTED_TYPES'"
-fi
+# Product Interaction is the onboarding and paywall events. Coarse Location is
+# the country the collect endpoint stores with each event
+WANTED_TYPES="NSPrivacyCollectedDataTypeCoarseLocation NSPrivacyCollectedDataTypeDeviceID NSPrivacyCollectedDataTypeProductInteraction NSPrivacyCollectedDataTypePurchaseHistory NSPrivacyCollectedDataTypeUserID "
+[[ "$ACTUAL_TYPES" == "$WANTED_TYPES" ]] \
+    || fail "collected data types are '$ACTUAL_TYPES', expected '$WANTED_TYPES'"
 
 API_TYPE="$(plutil -extract NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPIType raw -o - "$BASE_MANIFEST")"
 API_REASON="$(plutil -extract NSPrivacyAccessedAPITypes.0.NSPrivacyAccessedAPITypeReasons.0 raw -o - "$BASE_MANIFEST")"

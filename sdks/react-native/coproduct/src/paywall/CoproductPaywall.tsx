@@ -6,6 +6,7 @@ import { HttpPaywallClient } from './httpPaywallClient';
 import { IapPaywallBridge } from './iapPaywallBridge';
 import type { PaywallSnapshot } from './models/paywallSnapshot';
 import type { NativePaywallBridge } from './nativePaywallBridge';
+import { FfiPaywallAnalytics } from './paywallAnalytics';
 import type { PaywallClient } from './paywallClient';
 import {
   PaywallRuntime,
@@ -62,6 +63,12 @@ export interface CoproductPaywallProps {
   onDismiss?: () => void;
   client?: PaywallClient;
   bridge?: NativePaywallBridge;
+  /**
+   * The placement flag the paywall was resolved from. It is recorded on the
+   * paywall impression so the view is tagged with the variation the flag
+   * served.
+   */
+  placementFlag?: string;
 }
 
 // Renders and drives one resolved paywall: fetches it, loads its html into a
@@ -135,6 +142,7 @@ export function CoproductPaywall(props: CoproductPaywallProps) {
     onDismiss,
     client: clientOverride,
     bridge: bridgeOverride,
+    placementFlag,
   } = props;
   const [html, setHtml] = useState<string | undefined>(undefined);
   // The WebView is mounted hidden and revealed only once it has painted its
@@ -189,6 +197,8 @@ export function CoproductPaywall(props: CoproductPaywallProps) {
       client,
       appUserId,
       platform: platformFor(Platform.OS),
+      analytics: new FfiPaywallAnalytics(),
+      placementFlag,
       setPackages: async (packages) => {
         try {
           webViewRef.current?.injectJavaScript(
@@ -251,6 +261,7 @@ export function CoproductPaywall(props: CoproductPaywallProps) {
     onPurchaseError,
     onPurchaseResult,
     paywallId,
+    placementFlag,
     platformScriptJs,
     sdkKey,
   ]);
@@ -263,6 +274,9 @@ export function CoproductPaywall(props: CoproductPaywallProps) {
     void boot();
     return () => {
       if (revealTimerRef.current != null) clearTimeout(revealTimerRef.current);
+      // Idempotent, so a paywall already closed by its dismiss tap reports
+      // paywall_closed once
+      runtimeRef.current?.close();
     };
     // Boots once per mount, matching Flutter's one-shot initState boot.
     // eslint-disable-next-line react-hooks/exhaustive-deps

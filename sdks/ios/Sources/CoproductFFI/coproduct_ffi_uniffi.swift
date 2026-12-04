@@ -457,6 +457,22 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt32: FfiConverterPrimitive {
+    typealias FfiType = Int32
+    typealias SwiftType = Int32
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int32 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int32, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
     typealias FfiType = UInt64
     typealias SwiftType = UInt64
@@ -951,6 +967,10 @@ public protocol CoproductClientProtocol: AnyObject, Sendable {
     
     func addHandler(event: LifecycleEvent, handler: LifecycleHandler)  -> HandlerHandle
     
+    func beginFlowSession()  -> String
+    
+    func beginPaywallPresentation(paywallId: String, paywallVersion: Int32, placementFlag: String?)  -> PaywallPresentation
+    
     /**
      * Current value of each key, for seeding a multi-key observation so it is
      * populated at subscription. Keys absent from the snapshot are omitted
@@ -963,6 +983,8 @@ public protocol CoproductClientProtocol: AnyObject, Sendable {
      * belongs to a development or staging environment
      */
     func effectivePollIntervalSecs(configuredSecs: UInt64)  -> UInt64
+    
+    func flushEvents() async 
     
     func getBool(key: String, defaultValue: Bool)  -> Bool
     
@@ -999,6 +1021,12 @@ public protocol CoproductClientProtocol: AnyObject, Sendable {
     
     func identify(userId: String, attributes: [String: ContextValue], linkAnonymous: Bool) async throws 
     
+    func noteFlowVersion(flowId: String, version: Int32) 
+    
+    func notePaywallRequested(paywallId: String) 
+    
+    func notePlacementRead(flagKey: String) 
+    
     func observeBool(key: String)  -> BoolObservation
     
     func observeBundle(keys: [String])  -> BundleObservation
@@ -1016,6 +1044,8 @@ public protocol CoproductClientProtocol: AnyObject, Sendable {
     func previousAnonymousId()  -> String?
     
     func removeAttributes(names: [String]) async 
+    
+    func setAnalyticsEnabled(enabled: Bool) 
     
     /**
      * Internal surface for platform wrappers to publish SDK-owned device and
@@ -1037,6 +1067,12 @@ public protocol CoproductClientProtocol: AnyObject, Sendable {
     func snapshotView()  -> CoproductSnapshot
     
     func state()  -> ProviderState
+    
+    func trackFlowAnswers(flowId: String, screenId: String, screenHtml: String, answers: [String: [String]]) 
+    
+    func trackFlowEvent(eventType: String, sessionId: String, flowId: String?, screenId: String?) 
+    
+    func trackPaywallEvent(presentation: PaywallPresentation, eventType: String, detail: PaywallEventDetail) 
     
     func updateAttributes(attributes: [String: ContextValue]) async 
     
@@ -1113,6 +1149,25 @@ open func addHandler(event: LifecycleEvent, handler: LifecycleHandler) -> Handle
 })
 }
     
+open func beginFlowSession() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_flow_session(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+open func beginPaywallPresentation(paywallId: String, paywallVersion: Int32, placementFlag: String?) -> PaywallPresentation  {
+    return try!  FfiConverterTypePaywallPresentation_lift(try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_paywall_presentation(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(paywallId),
+        FfiConverterInt32.lower(paywallVersion),
+        FfiConverterOptionString.lower(placementFlag),$0
+    )
+})
+}
+    
     /**
      * Current value of each key, for seeding a multi-key observation so it is
      * populated at subscription. Keys absent from the snapshot are omitted
@@ -1138,6 +1193,24 @@ open func effectivePollIntervalSecs(configuredSecs: UInt64) -> UInt64  {
         FfiConverterUInt64.lower(configuredSecs),$0
     )
 })
+}
+    
+open func flushEvents()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_flush_events(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_coproduct_ffi_uniffi_rust_future_poll_void,
+            completeFunc: ffi_coproduct_ffi_uniffi_rust_future_complete_void,
+            freeFunc: ffi_coproduct_ffi_uniffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
 }
     
 open func getBool(key: String, defaultValue: Bool) -> Bool  {
@@ -1302,6 +1375,31 @@ open func identify(userId: String, attributes: [String: ContextValue], linkAnony
         )
 }
     
+open func noteFlowVersion(flowId: String, version: Int32)  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_flow_version(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(flowId),
+        FfiConverterInt32.lower(version),$0
+    )
+}
+}
+    
+open func notePaywallRequested(paywallId: String)  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_paywall_requested(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(paywallId),$0
+    )
+}
+}
+    
+open func notePlacementRead(flagKey: String)  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_placement_read(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(flagKey),$0
+    )
+}
+}
+    
 open func observeBool(key: String) -> BoolObservation  {
     return try!  FfiConverterTypeBoolObservation_lift(try! rustCall() {
     uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_bool(
@@ -1398,6 +1496,14 @@ open func removeAttributes(names: [String])async   {
             errorHandler: nil
             
         )
+}
+    
+open func setAnalyticsEnabled(enabled: Bool)  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_analytics_enabled(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(enabled),$0
+    )
+}
 }
     
     /**
@@ -1500,6 +1606,38 @@ open func state() -> ProviderState  {
             self.uniffiCloneHandle(),$0
     )
 })
+}
+    
+open func trackFlowAnswers(flowId: String, screenId: String, screenHtml: String, answers: [String: [String]])  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_answers(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(flowId),
+        FfiConverterString.lower(screenId),
+        FfiConverterString.lower(screenHtml),
+        FfiConverterDictionaryStringSequenceString.lower(answers),$0
+    )
+}
+}
+    
+open func trackFlowEvent(eventType: String, sessionId: String, flowId: String?, screenId: String?)  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_event(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(eventType),
+        FfiConverterString.lower(sessionId),
+        FfiConverterOptionString.lower(flowId),
+        FfiConverterOptionString.lower(screenId),$0
+    )
+}
+}
+    
+open func trackPaywallEvent(presentation: PaywallPresentation, eventType: String, detail: PaywallEventDetail)  {try! rustCall() {
+    uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_paywall_event(
+            self.uniffiCloneHandle(),
+        FfiConverterTypePaywallPresentation_lower(presentation),
+        FfiConverterString.lower(eventType),
+        FfiConverterTypePaywallEventDetail_lower(detail),$0
+    )
+}
 }
     
 open func updateAttributes(attributes: [String: ContextValue])async   {
@@ -4053,15 +4191,17 @@ public struct FfiConfig: Equatable, Hashable {
     public var anonymousId: String?
     public var endpoint: String?
     public var pollOnForeground: Bool
+    public var analyticsEnabled: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(pollIntervalSecs: UInt64, startupTimeoutSecs: UInt64, anonymousId: String?, endpoint: String?, pollOnForeground: Bool) {
+    public init(pollIntervalSecs: UInt64, startupTimeoutSecs: UInt64, anonymousId: String?, endpoint: String?, pollOnForeground: Bool, analyticsEnabled: Bool) {
         self.pollIntervalSecs = pollIntervalSecs
         self.startupTimeoutSecs = startupTimeoutSecs
         self.anonymousId = anonymousId
         self.endpoint = endpoint
         self.pollOnForeground = pollOnForeground
+        self.analyticsEnabled = analyticsEnabled
     }
 
     
@@ -4084,7 +4224,8 @@ public struct FfiConverterTypeFfiConfig: FfiConverterRustBuffer {
                 startupTimeoutSecs: FfiConverterUInt64.read(from: &buf), 
                 anonymousId: FfiConverterOptionString.read(from: &buf), 
                 endpoint: FfiConverterOptionString.read(from: &buf), 
-                pollOnForeground: FfiConverterBool.read(from: &buf)
+                pollOnForeground: FfiConverterBool.read(from: &buf), 
+                analyticsEnabled: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4094,6 +4235,7 @@ public struct FfiConverterTypeFfiConfig: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.anonymousId, into: &buf)
         FfiConverterOptionString.write(value.endpoint, into: &buf)
         FfiConverterBool.write(value.pollOnForeground, into: &buf)
+        FfiConverterBool.write(value.analyticsEnabled, into: &buf)
     }
 }
 
@@ -4849,6 +4991,150 @@ public func FfiConverterTypeHttpResponse_lift(_ buf: RustBuffer) throws -> HttpR
 #endif
 public func FfiConverterTypeHttpResponse_lower(_ value: HttpResponse) -> RustBuffer {
     return FfiConverterTypeHttpResponse.lower(value)
+}
+
+
+public struct PaywallEventDetail: Equatable, Hashable {
+    public var actionId: String?
+    public var packageKey: String?
+    public var productId: String?
+    public var transactionId: String?
+    public var purchaseResult: String?
+    public var durationMs: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(actionId: String?, packageKey: String?, productId: String?, transactionId: String?, purchaseResult: String?, durationMs: UInt32?) {
+        self.actionId = actionId
+        self.packageKey = packageKey
+        self.productId = productId
+        self.transactionId = transactionId
+        self.purchaseResult = purchaseResult
+        self.durationMs = durationMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PaywallEventDetail: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePaywallEventDetail: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaywallEventDetail {
+        return
+            try PaywallEventDetail(
+                actionId: FfiConverterOptionString.read(from: &buf), 
+                packageKey: FfiConverterOptionString.read(from: &buf), 
+                productId: FfiConverterOptionString.read(from: &buf), 
+                transactionId: FfiConverterOptionString.read(from: &buf), 
+                purchaseResult: FfiConverterOptionString.read(from: &buf), 
+                durationMs: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PaywallEventDetail, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.actionId, into: &buf)
+        FfiConverterOptionString.write(value.packageKey, into: &buf)
+        FfiConverterOptionString.write(value.productId, into: &buf)
+        FfiConverterOptionString.write(value.transactionId, into: &buf)
+        FfiConverterOptionString.write(value.purchaseResult, into: &buf)
+        FfiConverterOptionUInt32.write(value.durationMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaywallEventDetail_lift(_ buf: RustBuffer) throws -> PaywallEventDetail {
+    return try FfiConverterTypePaywallEventDetail.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaywallEventDetail_lower(_ value: PaywallEventDetail) -> RustBuffer {
+    return FfiConverterTypePaywallEventDetail.lower(value)
+}
+
+
+public struct PaywallPresentation: Equatable, Hashable {
+    public var presentationId: String
+    public var paywallId: String
+    public var paywallVersion: Int32
+    public var placementFlag: String?
+    public var variationKey: String
+    public var experimentId: String?
+    public var entrySource: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(presentationId: String, paywallId: String, paywallVersion: Int32, placementFlag: String?, variationKey: String, experimentId: String?, entrySource: String) {
+        self.presentationId = presentationId
+        self.paywallId = paywallId
+        self.paywallVersion = paywallVersion
+        self.placementFlag = placementFlag
+        self.variationKey = variationKey
+        self.experimentId = experimentId
+        self.entrySource = entrySource
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PaywallPresentation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePaywallPresentation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PaywallPresentation {
+        return
+            try PaywallPresentation(
+                presentationId: FfiConverterString.read(from: &buf), 
+                paywallId: FfiConverterString.read(from: &buf), 
+                paywallVersion: FfiConverterInt32.read(from: &buf), 
+                placementFlag: FfiConverterOptionString.read(from: &buf), 
+                variationKey: FfiConverterString.read(from: &buf), 
+                experimentId: FfiConverterOptionString.read(from: &buf), 
+                entrySource: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PaywallPresentation, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.presentationId, into: &buf)
+        FfiConverterString.write(value.paywallId, into: &buf)
+        FfiConverterInt32.write(value.paywallVersion, into: &buf)
+        FfiConverterOptionString.write(value.placementFlag, into: &buf)
+        FfiConverterString.write(value.variationKey, into: &buf)
+        FfiConverterOptionString.write(value.experimentId, into: &buf)
+        FfiConverterString.write(value.entrySource, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaywallPresentation_lift(_ buf: RustBuffer) throws -> PaywallPresentation {
+    return try FfiConverterTypePaywallPresentation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePaywallPresentation_lower(_ value: PaywallPresentation) -> RustBuffer {
+    return FfiConverterTypePaywallPresentation.lower(value)
 }
 
 // Note that we don't yet support `indirect` for enums.
@@ -6748,6 +7034,30 @@ public func FfiConverterTypeTransportError_lower(_ value: TransportError) -> Rus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = UInt32?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt32.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt32.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionInt64: FfiConverterRustBuffer {
     typealias SwiftType = Int64?
 
@@ -7091,6 +7401,32 @@ fileprivate struct FfiConverterDictionaryStringOptionTypeFlagValue: FfiConverter
         return dict
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringSequenceString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: [String]], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterSequenceString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: [String]] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: [String]]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterSequenceString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -7329,10 +7665,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_handler() != 19994) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session() != 17426) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation() != 44295) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_current_flag_values() != 36853) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_effective_poll_interval_secs() != 43607) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events() != 61462) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool() != 14431) {
@@ -7380,6 +7725,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_identify() != 53130) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version() != 17307) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested() != 63217) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read() != 38552) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bool() != 9702) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7407,6 +7761,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_remove_attributes() != 44822) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled() != 30203) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_auto_populated_attributes() != 3097) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7426,6 +7783,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_state() != 23491) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers() != 4694) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event() != 7162) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event() != 64846) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_update_attributes() != 28839) {

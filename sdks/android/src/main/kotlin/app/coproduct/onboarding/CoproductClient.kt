@@ -1,6 +1,7 @@
 package app.coproduct.onboarding
 
 import app.coproduct.onboarding.models.OnboardingFlowGraph
+import app.coproduct.paywall.FlowAnalytics
 import uniffi.coproduct_ffi_uniffi.ContextValue
 
 // This package needs flag evaluation, sdkContext, and an onboarding-flow
@@ -36,4 +37,13 @@ interface CoproductClient {
     // debug "Refresh" control calls this before re-fetching via
     // fetchOnboardingFlow.
     suspend fun refresh()
+
+    /**
+     * Where the flow session's analytics events go. Null, the default, makes
+     * [CoproductOnboardingFlow] report to the default client's shared core,
+     * so a host adapter that does not override it still records events.
+     * Collection is turned off with `analyticsEnabled` or
+     * `CoproductClient.setAnalyticsEnabled`.
+     */
+    val flowAnalytics: FlowAnalytics? get() = null
 }

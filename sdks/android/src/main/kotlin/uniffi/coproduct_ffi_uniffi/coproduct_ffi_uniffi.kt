@@ -789,9 +789,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_handler(
     ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation(
+    ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_current_flag_values(
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_effective_poll_interval_secs(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events(
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool(
     ): Int
@@ -823,6 +829,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_identify(
     ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read(
+    ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bool(
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bundle(
@@ -841,6 +853,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_remove_attributes(
     ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled(
+    ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_auto_populated_attributes(
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_context(
@@ -854,6 +868,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_snapshot_view(
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_state(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event(
+    ): Int
+    external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event(
     ): Int
     external fun uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_update_attributes(
     ): Int
@@ -988,9 +1008,15 @@ external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_add_evaluatio
 ): Long
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_add_handler(`ptr`: Long,`event`: RustBuffer.ByValue,`handler`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_flow_session(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_paywall_presentation(`ptr`: Long,`paywallId`: RustBuffer.ByValue,`paywallVersion`: Int,`placementFlag`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_current_flag_values(`ptr`: Long,`keys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_effective_poll_interval_secs(`ptr`: Long,`configuredSecs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Long
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_flush_events(`ptr`: Long,
 ): Long
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_bool(`ptr`: Long,`key`: RustBuffer.ByValue,`defaultValue`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
@@ -1022,6 +1048,12 @@ external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_get_string_li
 ): RustBuffer.ByValue
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_identify(`ptr`: Long,`userId`: RustBuffer.ByValue,`attributes`: RustBuffer.ByValue,`linkAnonymous`: Byte,
 ): Long
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_flow_version(`ptr`: Long,`flowId`: RustBuffer.ByValue,`version`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_paywall_requested(`ptr`: Long,`paywallId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_placement_read(`ptr`: Long,`flagKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_bool(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Long
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_observe_bundle(`ptr`: Long,`keys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1040,6 +1072,8 @@ external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_previous_anon
 ): RustBuffer.ByValue
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_remove_attributes(`ptr`: Long,`names`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_analytics_enabled(`ptr`: Long,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_auto_populated_attributes(`ptr`: Long,`attributes`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_context(`ptr`: Long,`targetingKey`: RustBuffer.ByValue,`attributes`: RustBuffer.ByValue,
@@ -1054,6 +1088,12 @@ external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_snapshot_view
 ): RustBuffer.ByValue
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_answers(`ptr`: Long,`flowId`: RustBuffer.ByValue,`screenId`: RustBuffer.ByValue,`screenHtml`: RustBuffer.ByValue,`answers`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_event(`ptr`: Long,`eventType`: RustBuffer.ByValue,`sessionId`: RustBuffer.ByValue,`flowId`: RustBuffer.ByValue,`screenId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_paywall_event(`ptr`: Long,`presentation`: RustBuffer.ByValue,`eventType`: RustBuffer.ByValue,`detail`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_update_attributes(`ptr`: Long,`attributes`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_coproduct_ffi_uniffi_fn_clone_evaluationcontexthandle(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1356,10 +1396,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_add_handler() != 19994) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_flow_session() != 17426) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_begin_paywall_presentation() != 44295) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_current_flag_values() != 36853) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_effective_poll_interval_secs() != 43607) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_flush_events() != 61462) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_get_bool() != 14431) {
@@ -1407,6 +1456,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_identify() != 53130) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_flow_version() != 17307) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_paywall_requested() != 63217) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_note_placement_read() != 38552) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_observe_bool() != 9702) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1434,6 +1492,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_remove_attributes() != 44822) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_analytics_enabled() != 30203) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_set_auto_populated_attributes() != 3097) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1453,6 +1514,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_state() != 23491) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_answers() != 4694) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_flow_event() != 7162) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_track_paywall_event() != 64846) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_coproduct_ffi_uniffi_checksum_method_coproductclient_update_attributes() != 28839) {
@@ -1930,6 +2000,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -2857,6 +2950,10 @@ public interface CoproductClientInterface {
     
     fun `addHandler`(`event`: LifecycleEvent, `handler`: LifecycleHandler): HandlerHandle
     
+    fun `beginFlowSession`(): kotlin.String
+    
+    fun `beginPaywallPresentation`(`paywallId`: kotlin.String, `paywallVersion`: kotlin.Int, `placementFlag`: kotlin.String?): PaywallPresentation
+    
     /**
      * Current value of each key, for seeding a multi-key observation so it is
      * populated at subscription. Keys absent from the snapshot are omitted
@@ -2869,6 +2966,8 @@ public interface CoproductClientInterface {
      * belongs to a development or staging environment
      */
     fun `effectivePollIntervalSecs`(`configuredSecs`: kotlin.ULong): kotlin.ULong
+    
+    suspend fun `flushEvents`()
     
     fun `getBool`(`key`: kotlin.String, `defaultValue`: kotlin.Boolean): kotlin.Boolean
     
@@ -2905,6 +3004,12 @@ public interface CoproductClientInterface {
     
     suspend fun `identify`(`userId`: kotlin.String, `attributes`: Map<kotlin.String, ContextValue>, `linkAnonymous`: kotlin.Boolean)
     
+    fun `noteFlowVersion`(`flowId`: kotlin.String, `version`: kotlin.Int)
+    
+    fun `notePaywallRequested`(`paywallId`: kotlin.String)
+    
+    fun `notePlacementRead`(`flagKey`: kotlin.String)
+    
     fun `observeBool`(`key`: kotlin.String): BoolObservation
     
     fun `observeBundle`(`keys`: List<kotlin.String>): BundleObservation
@@ -2922,6 +3027,8 @@ public interface CoproductClientInterface {
     fun `previousAnonymousId`(): kotlin.String?
     
     suspend fun `removeAttributes`(`names`: List<kotlin.String>)
+    
+    fun `setAnalyticsEnabled`(`enabled`: kotlin.Boolean)
     
     /**
      * Internal surface for platform wrappers to publish SDK-owned device and
@@ -2943,6 +3050,12 @@ public interface CoproductClientInterface {
     fun `snapshotView`(): CoproductSnapshot
     
     fun `state`(): ProviderState
+    
+    fun `trackFlowAnswers`(`flowId`: kotlin.String, `screenId`: kotlin.String, `screenHtml`: kotlin.String, `answers`: Map<kotlin.String, List<kotlin.String>>)
+    
+    fun `trackFlowEvent`(`eventType`: kotlin.String, `sessionId`: kotlin.String, `flowId`: kotlin.String?, `screenId`: kotlin.String?)
+    
+    fun `trackPaywallEvent`(`presentation`: PaywallPresentation, `eventType`: kotlin.String, `detail`: PaywallEventDetail)
     
     suspend fun `updateAttributes`(`attributes`: Map<kotlin.String, ContextValue>)
     
@@ -3071,6 +3184,32 @@ open class CoproductClient: Disposable, AutoCloseable, CoproductClientInterface
     }
     
 
+    override fun `beginFlowSession`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_flow_session(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `beginPaywallPresentation`(`paywallId`: kotlin.String, `paywallVersion`: kotlin.Int, `placementFlag`: kotlin.String?): PaywallPresentation {
+            return FfiConverterTypePaywallPresentation.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_begin_paywall_presentation(
+        it,
+        FfiConverterString.lower(`paywallId`),FfiConverterInt.lower(`paywallVersion`),FfiConverterOptionalString.lower(`placementFlag`),_status)
+}
+    }
+    )
+    }
+    
+
     
     /**
      * Current value of each key, for seeding a multi-key observation so it is
@@ -3105,6 +3244,27 @@ open class CoproductClient: Disposable, AutoCloseable, CoproductClientInterface
     )
     }
     
+
+    
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `flushEvents`() {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_flush_events(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_coproduct_ffi_uniffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_coproduct_ffi_uniffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_coproduct_ffi_uniffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        UniffiNullRustCallStatusErrorHandler,
+    )
+    }
 
     override fun `getBool`(`key`: kotlin.String, `defaultValue`: kotlin.Boolean): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -3315,6 +3475,42 @@ open class CoproductClient: Disposable, AutoCloseable, CoproductClientInterface
     )
     }
 
+    override fun `noteFlowVersion`(`flowId`: kotlin.String, `version`: kotlin.Int)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_flow_version(
+        it,
+        FfiConverterString.lower(`flowId`),FfiConverterInt.lower(`version`),_status)
+}
+    }
+    
+    
+
+    override fun `notePaywallRequested`(`paywallId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_paywall_requested(
+        it,
+        FfiConverterString.lower(`paywallId`),_status)
+}
+    }
+    
+    
+
+    override fun `notePlacementRead`(`flagKey`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_note_placement_read(
+        it,
+        FfiConverterString.lower(`flagKey`),_status)
+}
+    }
+    
+    
+
     override fun `observeBool`(`key`: kotlin.String): BoolObservation {
             return FfiConverterTypeBoolObservation.lift(
     callWithHandle {
@@ -3447,6 +3643,18 @@ open class CoproductClient: Disposable, AutoCloseable, CoproductClientInterface
     )
     }
 
+    override fun `setAnalyticsEnabled`(`enabled`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_set_analytics_enabled(
+        it,
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    }
+    
+    
+
     
     /**
      * Internal surface for platform wrappers to publish SDK-owned device and
@@ -3575,6 +3783,42 @@ open class CoproductClient: Disposable, AutoCloseable, CoproductClientInterface
     }
     )
     }
+    
+
+    override fun `trackFlowAnswers`(`flowId`: kotlin.String, `screenId`: kotlin.String, `screenHtml`: kotlin.String, `answers`: Map<kotlin.String, List<kotlin.String>>)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_answers(
+        it,
+        FfiConverterString.lower(`flowId`),FfiConverterString.lower(`screenId`),FfiConverterString.lower(`screenHtml`),FfiConverterMapStringSequenceString.lower(`answers`),_status)
+}
+    }
+    
+    
+
+    override fun `trackFlowEvent`(`eventType`: kotlin.String, `sessionId`: kotlin.String, `flowId`: kotlin.String?, `screenId`: kotlin.String?)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_flow_event(
+        it,
+        FfiConverterString.lower(`eventType`),FfiConverterString.lower(`sessionId`),FfiConverterOptionalString.lower(`flowId`),FfiConverterOptionalString.lower(`screenId`),_status)
+}
+    }
+    
+    
+
+    override fun `trackPaywallEvent`(`presentation`: PaywallPresentation, `eventType`: kotlin.String, `detail`: PaywallEventDetail)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_coproduct_ffi_uniffi_fn_method_coproductclient_track_paywall_event(
+        it,
+        FfiConverterTypePaywallPresentation.lower(`presentation`),FfiConverterString.lower(`eventType`),FfiConverterTypePaywallEventDetail.lower(`detail`),_status)
+}
+    }
+    
     
 
     
@@ -7678,6 +7922,8 @@ data class FfiConfig (
     var `endpoint`: kotlin.String?
     , 
     var `pollOnForeground`: kotlin.Boolean
+    , 
+    var `analyticsEnabled`: kotlin.Boolean
     
 ){
     
@@ -7699,6 +7945,7 @@ public object FfiConverterTypeFfiConfig: FfiConverterRustBuffer<FfiConfig> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -7707,7 +7954,8 @@ public object FfiConverterTypeFfiConfig: FfiConverterRustBuffer<FfiConfig> {
             FfiConverterULong.allocationSize(value.`startupTimeoutSecs`) +
             FfiConverterOptionalString.allocationSize(value.`anonymousId`) +
             FfiConverterOptionalString.allocationSize(value.`endpoint`) +
-            FfiConverterBoolean.allocationSize(value.`pollOnForeground`)
+            FfiConverterBoolean.allocationSize(value.`pollOnForeground`) +
+            FfiConverterBoolean.allocationSize(value.`analyticsEnabled`)
     )
 
     override fun write(value: FfiConfig, buf: ByteBuffer) {
@@ -7716,6 +7964,7 @@ public object FfiConverterTypeFfiConfig: FfiConverterRustBuffer<FfiConfig> {
             FfiConverterOptionalString.write(value.`anonymousId`, buf)
             FfiConverterOptionalString.write(value.`endpoint`, buf)
             FfiConverterBoolean.write(value.`pollOnForeground`, buf)
+            FfiConverterBoolean.write(value.`analyticsEnabled`, buf)
     }
 }
 
@@ -8313,6 +8562,127 @@ public object FfiConverterTypeHttpResponse: FfiConverterRustBuffer<HttpResponse>
             FfiConverterUShort.write(value.`status`, buf)
             FfiConverterByteArray.write(value.`body`, buf)
             FfiConverterSequenceTypeHttpHeader.write(value.`headers`, buf)
+    }
+}
+
+
+
+data class PaywallEventDetail (
+    var `actionId`: kotlin.String?
+    , 
+    var `packageKey`: kotlin.String?
+    , 
+    var `productId`: kotlin.String?
+    , 
+    var `transactionId`: kotlin.String?
+    , 
+    var `purchaseResult`: kotlin.String?
+    , 
+    var `durationMs`: kotlin.UInt?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePaywallEventDetail: FfiConverterRustBuffer<PaywallEventDetail> {
+    override fun read(buf: ByteBuffer): PaywallEventDetail {
+        return PaywallEventDetail(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PaywallEventDetail) = (
+            FfiConverterOptionalString.allocationSize(value.`actionId`) +
+            FfiConverterOptionalString.allocationSize(value.`packageKey`) +
+            FfiConverterOptionalString.allocationSize(value.`productId`) +
+            FfiConverterOptionalString.allocationSize(value.`transactionId`) +
+            FfiConverterOptionalString.allocationSize(value.`purchaseResult`) +
+            FfiConverterOptionalUInt.allocationSize(value.`durationMs`)
+    )
+
+    override fun write(value: PaywallEventDetail, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`actionId`, buf)
+            FfiConverterOptionalString.write(value.`packageKey`, buf)
+            FfiConverterOptionalString.write(value.`productId`, buf)
+            FfiConverterOptionalString.write(value.`transactionId`, buf)
+            FfiConverterOptionalString.write(value.`purchaseResult`, buf)
+            FfiConverterOptionalUInt.write(value.`durationMs`, buf)
+    }
+}
+
+
+
+data class PaywallPresentation (
+    var `presentationId`: kotlin.String
+    , 
+    var `paywallId`: kotlin.String
+    , 
+    var `paywallVersion`: kotlin.Int
+    , 
+    var `placementFlag`: kotlin.String?
+    , 
+    var `variationKey`: kotlin.String
+    , 
+    var `experimentId`: kotlin.String?
+    , 
+    var `entrySource`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePaywallPresentation: FfiConverterRustBuffer<PaywallPresentation> {
+    override fun read(buf: ByteBuffer): PaywallPresentation {
+        return PaywallPresentation(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PaywallPresentation) = (
+            FfiConverterString.allocationSize(value.`presentationId`) +
+            FfiConverterString.allocationSize(value.`paywallId`) +
+            FfiConverterInt.allocationSize(value.`paywallVersion`) +
+            FfiConverterOptionalString.allocationSize(value.`placementFlag`) +
+            FfiConverterString.allocationSize(value.`variationKey`) +
+            FfiConverterOptionalString.allocationSize(value.`experimentId`) +
+            FfiConverterString.allocationSize(value.`entrySource`)
+    )
+
+    override fun write(value: PaywallPresentation, buf: ByteBuffer) {
+            FfiConverterString.write(value.`presentationId`, buf)
+            FfiConverterString.write(value.`paywallId`, buf)
+            FfiConverterInt.write(value.`paywallVersion`, buf)
+            FfiConverterOptionalString.write(value.`placementFlag`, buf)
+            FfiConverterString.write(value.`variationKey`, buf)
+            FfiConverterOptionalString.write(value.`experimentId`, buf)
+            FfiConverterString.write(value.`entrySource`, buf)
     }
 }
 
@@ -10212,6 +10582,38 @@ public object FfiConverterTypeTransportError : FfiConverterRustBuffer<TransportE
 /**
  * @suppress
  */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
     override fun read(buf: ByteBuffer): kotlin.Long? {
         if (buf.get().toInt() == 0) {
@@ -10666,6 +11068,45 @@ public object FfiConverterMapStringOptionalTypeFlagValue: FfiConverterRustBuffer
         value.forEach { (k, v) ->
             FfiConverterString.write(k, buf)
             FfiConverterOptionalTypeFlagValue.write(v, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringSequenceString: FfiConverterRustBuffer<Map<kotlin.String, List<kotlin.String>>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, List<kotlin.String>> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, List<kotlin.String>>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterSequenceString.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, List<kotlin.String>>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterSequenceString.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, List<kotlin.String>>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterSequenceString.write(v, buf)
         }
     }
 }

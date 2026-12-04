@@ -361,3 +361,77 @@ describe('HttpPaywallClient', () => {
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 });
+
+describe('HttpPaywallClient attribution', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const purchase = {
+    appUserId: 'u-1',
+    platform: 'IOS',
+    storeProductId: 'premium_monthly',
+    storeTransactionId: 'tx-1',
+    purchaseDate: new Date('2026-01-01T00:00:00Z'),
+  };
+
+  async function sentBody(attribution?: {
+    paywallId: string;
+    paywallVersion: number;
+    presentationId: string;
+    variationKey: string;
+    experimentId?: string;
+  }) {
+    const mockFetch = jest
+      .fn()
+      .mockResolvedValue(fakeResponse(true, 200, { entitlements: [] }));
+    global.fetch = mockFetch as unknown as typeof fetch;
+    await new HttpPaywallClient({
+      sdkKey: 'cpk_mob_test',
+    }).recordPurchaseWithAttribution({ ...purchase, attribution });
+    return JSON.parse(mockFetch.mock.calls[0]![1].body as string);
+  }
+
+  it('adds the paywall view to the purchase body', async () => {
+    const body = await sentBody({
+      paywallId: 'p-1',
+      paywallVersion: 3,
+      presentationId: 'pres-1',
+      variationKey: 'control',
+      experimentId: 'exp-1',
+    });
+    expect(body).toMatchObject({
+      paywall_id: 'p-1',
+      paywall_version: 3,
+      presentation_id: 'pres-1',
+      variation_key: 'control',
+      experiment_id: 'exp-1',
+      store_product_id: 'premium_monthly',
+    });
+  });
+
+  it('omits experiment_id when null', async () => {
+    const body = await sentBody({
+      paywallId: 'p-1',
+      paywallVersion: 3,
+      presentationId: 'pres-1',
+      variationKey: 'control',
+    });
+    expect(body).not.toHaveProperty('experiment_id');
+    expect(body.paywall_id).toBe('p-1');
+  });
+
+  it('sends none of the fields without attribution', async () => {
+    const body = await sentBody();
+    for (const key of [
+      'paywall_id',
+      'paywall_version',
+      'presentation_id',
+      'variation_key',
+      'experiment_id',
+    ]) {
+      expect(body).not.toHaveProperty(key);
+    }
+  });
+});

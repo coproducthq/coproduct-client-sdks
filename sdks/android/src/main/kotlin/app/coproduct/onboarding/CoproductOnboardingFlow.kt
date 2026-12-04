@@ -8,6 +8,9 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import androidx.activity.result.ActivityResultCaller
+import app.coproduct.paywall.FfiFlowAnalytics
+import app.coproduct.paywall.FlowAnalytics
+import app.coproduct.paywall.GuardedFlowAnalytics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,7 +71,10 @@ class CoproductOnboardingFlow(
     }
 
     private suspend fun boot() {
-        val flowId = client.resolveStringFlag(flagKey) ?: return
+        // A host adapter that supplies none still reports to the default
+        // client's shared core
+        val analytics = client.flowAnalytics ?: FfiFlowAnalytics()
+        val flowId = resolveFlowId(client, flagKey, analytics) ?: return
         val graph = try {
             client.fetchOnboardingFlow(flowId)
         } catch (e: Exception) {
@@ -86,6 +92,7 @@ class CoproductOnboardingFlow(
             onShowPaywall = onShowPaywall,
             onNativeOperation = onNativeOperation,
             requestPermission = permissionRequester,
+            analytics = analytics,
         )
         runtime = newRuntime
 
@@ -161,4 +168,15 @@ class CoproductOnboardingFlow(
         // loadPlatformScript, even though this implementation does zero I/O.
         suspend fun loadPlatformScript(): String = PLATFORM_SCRIPT_JS
     }
+}
+
+/**
+ * Resolves the flow id the placement flag serves and notes the read. The note
+ * comes before the caller's null check, so a flag that serves no flow still
+ * logs its assignment.
+ */
+internal fun resolveFlowId(client: CoproductClient, flagKey: String, analytics: FlowAnalytics): String? {
+    val flowId = client.resolveStringFlag(flagKey)
+    GuardedFlowAnalytics(analytics).notePlacementRead(flagKey)
+    return flowId
 }

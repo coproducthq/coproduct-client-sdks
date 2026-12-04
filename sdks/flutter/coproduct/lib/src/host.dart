@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'analytics_consent.dart';
 import 'attribute_value.dart';
 import 'auto_upsert.dart';
 import 'cancellation.dart';
@@ -77,6 +78,7 @@ class CoproductHost<H extends Object, C extends Object> {
       SerialQueue identityQueue,
       String sdkKey,
       CoproductConfig config,
+      AnalyticsConsent analyticsConsent,
     )
     createClient,
     required ForegroundBinder bindForeground,
@@ -86,6 +88,8 @@ class CoproductHost<H extends Object, C extends Object> {
     required NetworkTypeEvents networkTypeEvents,
     required ForegroundBinder bindNetworkResume,
     required Future<Map<String, AttributeValue>> Function() readUtmAttributes,
+    Future<TrackingAuthorization> Function()? readTrackingAuthorization,
+    ForegroundBinder? bindTrackingResume,
     Duration Function()? initClock,
     Duration Function()? schedulerClock,
   }) : _bridge = bridge, // ignore: prefer_initializing_formals
@@ -106,6 +110,11 @@ class CoproductHost<H extends Object, C extends Object> {
            bindNetworkResume, // ignore: prefer_initializing_formals
        _readUtmAttributes =
            readUtmAttributes, // ignore: prefer_initializing_formals
+       _readTrackingAuthorization =
+           readTrackingAuthorization ??
+           (() async => TrackingAuthorization.allowed),
+       _bindTrackingResume =
+           bindTrackingResume, // ignore: prefer_initializing_formals
        _initClock = initClock, // ignore: prefer_initializing_formals
        _schedulerClock = schedulerClock, // ignore: prefer_initializing_formals
        _manager = CoproductManager<_ActiveRuntime<C>>(
@@ -118,7 +127,8 @@ class CoproductHost<H extends Object, C extends Object> {
   final HttpTransport Function(Duration) _createTransport;
   final SecureIdentityStore _secureStore;
   final MetadataProviders _metadataProviders;
-  final C Function(H, SerialQueue, String, CoproductConfig) _createClient;
+  final C Function(H, SerialQueue, String, CoproductConfig, AnalyticsConsent)
+  _createClient;
   final ForegroundBinder _bindForeground;
   final void Function(Object, StackTrace) _reportError;
   final bool Function() _isRootIsolate;
@@ -130,6 +140,12 @@ class CoproductHost<H extends Object, C extends Object> {
   // Injected like every other native-touching collaborator, so a test builds
   // a host without a SharedPreferences plugin binding
   final Future<Map<String, AttributeValue>> Function() _readUtmAttributes;
+  // Injected like the other channel reads, so a test sets the answer without
+  // a platform plugin
+  final Future<TrackingAuthorization> Function() _readTrackingAuthorization;
+  // Separate from the polling binder, because the tracking answer is re-read
+  // on resume whether or not foreground polling is enabled
+  final ForegroundBinder? _bindTrackingResume;
   final Duration Function()? _initClock;
   final Duration Function()? _schedulerClock;
   final CoproductManager<_ActiveRuntime<C>> _manager;
@@ -184,6 +200,17 @@ class CoproductHost<H extends Object, C extends Object> {
     final deadline = clock() + config.startupTimeout;
 
     await _bridge.ensureInitialized();
+    if (!isCurrent()) {
+      throw const CoproductInitializationCancelled();
+    }
+    // Read before the core starts, so a launch after the user refused tracking
+    // never sends the events an earlier launch left queued
+    final consent = AnalyticsConsent(
+      hostEnabled: config.analyticsEnabled,
+      respectsTrackingAuthorization: config.respectsTrackingAuthorization,
+      readTracking: _readTrackingAuthorization,
+    );
+    await consent.load();
     if (!isCurrent()) {
       throw const CoproductInitializationCancelled();
     }
@@ -279,7 +306,7 @@ class CoproductHost<H extends Object, C extends Object> {
           final handle = await _bridge.initialize(
             sdkKey: sdkKey,
             userAgent: _userAgent,
-            config: ffiConfigFor(config),
+            config: ffiConfigFor(config, analyticsEnabled: consent.isEnabled),
             cacheDir: cacheDir,
             transportRequest: transport.request,
             secureRead: _secureStore.read,
@@ -345,7 +372,27 @@ class CoproductHost<H extends Object, C extends Object> {
           );
         },
         createRuntime: (handle) {
-          final client = _createClient(handle, identityQueue, sdkKey, config);
+          final client = _createClient(
+            handle,
+            identityQueue,
+            sdkKey,
+            config,
+            consent,
+          );
+          consent.start(
+            (enabled) => _bridge.setAnalyticsEnabled(handle, enabled),
+          );
+          // Closing Apple's prompt returns the app to the foreground, so a
+          // fresh answer takes effect at once. The answer may also have
+          // changed while the core started
+          final disposeTrackingResume = consent.respectsTrackingAuthorization
+              ? _bindTrackingResume?.call(
+                  () => unawaited(consent.refreshTracking()),
+                )
+              : null;
+          if (consent.respectsTrackingAuthorization) {
+            unawaited(consent.refreshTracking());
+          }
           final scheduler = Scheduler(
             poll: () => _bridge.pollNow(handle),
             interval: config.pollInterval,
@@ -357,9 +404,18 @@ class CoproductHost<H extends Object, C extends Object> {
             onError: _reportError,
             clock: _schedulerClock,
           );
-          final disposeForeground = config.pollOnForeground
+          final disposePollResume = config.pollOnForeground
               ? _bindForeground(scheduler.onForeground)
               : null;
+          void disposeForeground() {
+            consent.stop();
+            try {
+              disposeTrackingResume?.call();
+            } finally {
+              disposePollResume?.call();
+            }
+          }
+
           // Listens from the moment the runtime starts, outside the startup
           // budget. Its writes wait for the initial batch like any late
           // result, and are dropped if the build fails

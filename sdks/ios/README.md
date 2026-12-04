@@ -519,6 +519,70 @@ Purchases and entitlements are recorded under one id. Leave `appUserId` out, as 
 
 You can still pass your own `appUserId`. If you do, make it a random UUID (version 4), never an email address, a username, or a sequential number, because the id alone decides whose purchases these are. New projects refuse an id of any other shape with the error `anonymous_id_required`.
 
+## **Analytics events**
+
+The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
+
+Onboarding events:
+
+* `flow_started`
+* `screen_viewed`
+* `action_tapped`
+* `flow_completed`
+* `flow_dismissed`
+* `answer_selected`
+
+Paywall events:
+
+* `paywall_impression`
+* `paywall_action_tapped`, with the action `purchase`, `restore`, or `dismiss`
+* `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as one waiting on Ask to Buy, reports none
+* `paywall_closed`, with `duration_ms`
+
+### **Consent**
+
+`analyticsEnabled` defaults to `true`. Pass `false` at startup to collect nothing and make no analytics request, or call `Coproduct.setAnalyticsEnabled(_:)` at any time. Turning collection off discards the events the SDK has buffered but not yet sent.
+
+The SDK does not persist the choice. Store the user's consent yourself and pass it on every launch.
+
+```swift
+var config = CoproductConfig()
+config.analyticsEnabled = userHasConsented
+try await Coproduct.initialize(sdkKey: sdkKey, config: config)
+
+// Later, when the user changes the choice
+Coproduct.setAnalyticsEnabled(false)
+```
+
+### **App Tracking Transparency**
+
+The SDK also follows the user's answer to Apple's App Tracking Transparency prompt. While the user has refused tracking, or tracking is restricted on the device, the SDK records nothing and sends no analytics request, even when `analyticsEnabled` is `true`. An unanswered prompt does not stop events.
+
+The SDK reads the answer and never shows the prompt, so it needs no `NSUserTrackingUsageDescription` of its own. A new answer takes effect when the app becomes active again, which includes the moment the prompt closes.
+
+Set `respectsTrackingAuthorization` to `false` to send events whatever the answer, for example when your privacy review treats them as first-party analytics.
+
+Purchases are attributed to the paywall view (`paywall_id`, `paywall_version`, `presentation_id`, `variation_key`, and `experiment_id`) even when analytics is off.
+
+### **Placement flag**
+
+Pass `placementFlag` to the paywall, with the key of the flag that chose it. Impressions and purchases then carry the variation and experiment the user saw.
+
+```swift
+CoproductPaywall(
+    paywallId: paywallId,
+    sdkKey: sdkKey,
+    placementFlag: "main-paywall",
+    onDismiss: { dismiss() }
+)
+```
+
+### **Custom onboarding adapters**
+
+A custom onboarding `CoproductClient` records events through the default client's shared core unless it returns its own `FlowAnalytics` from `flowAnalytics`.
+
+Set `version` on the `OnboardingFlowGraph` your adapter returns, using the version of the published flow. Without it, `answer_selected` is recorded only when the snapshot lists the flow's version, because the core holds answers until it knows the flow version. A custom `PaywallClient` can conform to `AttributedPaywallClient` to receive the paywall view with each purchase.
+
 ## **Feature flags**
 
 ### **What you can ask your agent to do**
@@ -817,13 +881,17 @@ await Coproduct.refreshLocation()
 
 ## **What the SDK collects**
 
-The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`, which Xcode folds into your app's privacy report. All of it is used for app functionality, is linked to the user, and is never used for tracking:
+The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`, which Xcode folds into your app's privacy report. All of it is linked to the user and is never used for tracking:
 
-| Data type | Why |
-| :---- | :---- |
-| Device ID | `Coproduct.anonymousId`, the id the SDK generates for this install |
-| User ID | The identifier you pass to `identify` |
-| Purchase history | Purchases and entitlements recorded by the paywall |
+| Data type | Used for | Why |
+| :---- | :---- | :---- |
+| Device ID | App functionality, analytics | `Coproduct.anonymousId`, the id the SDK generates for this install. Analytics events carry it |
+| User ID | App functionality, analytics | The identifier you pass to `identify`. Analytics events carry it once you set it |
+| Purchase history | App functionality | Purchases and entitlements recorded by the paywall |
+| Product interaction | Analytics | The onboarding and paywall events listed under [Analytics events](#analytics-events) |
+| Coarse location | Analytics | The country Coproduct's servers record with each analytics event |
+
+Product interaction and coarse location are collected only while analytics is on. Turning it off with `analyticsEnabled`, or a user refusing App Tracking Transparency, stops both.
 
 The SDK stores a small amount of state in `UserDefaults`, for its own use only. The manifest declares reason `CA92.1` for it, and the framework's manifest declares file timestamp access with reason `C617.1`. The SDK sets no tracking domains and does not use the advertising identifier.
 

@@ -161,6 +161,64 @@ Coproduct.refreshLocation()
 
 Inside/outside is delivered through the flag you already observe (`observeBool` / `rememberBoolFlag`); there is no separate geo-fence callback. If permission is denied or location is off, geo-fence rules fall through to the flag's default variation.
 
+## Analytics events
+
+The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
+
+Onboarding events:
+
+* `flow_started`
+* `screen_viewed`
+* `action_tapped`
+* `flow_completed`
+* `flow_dismissed`
+* `answer_selected`
+
+Paywall events:
+
+* `paywall_impression`
+* `paywall_action_tapped`, with the action `purchase`, `restore`, or `dismiss`
+* `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as one Google Play defers, reports none
+* `paywall_closed`, with `duration_ms`
+
+### Consent
+
+`analyticsEnabled` defaults to `true`. Pass `false` at startup to collect nothing, or call `CoproductClient.setAnalyticsEnabled` at any time. Turning collection off discards the events the SDK has buffered but not yet sent.
+
+The SDK does not persist the choice. Store the user's consent yourself and pass it on every launch.
+
+```kotlin
+val client = Coproduct.initialize(
+    sdkKey = "cpk_mob_...",
+    context = applicationContext,
+    config = CoproductConfig(analyticsEnabled = userHasConsented),
+)
+
+// Later, when the user changes the choice
+client.setAnalyticsEnabled(false)
+```
+
+Purchases are attributed to the paywall view (`paywall_id`, `paywall_version`, `presentation_id`, `variation_key`, and `experiment_id`) even when analytics is off.
+
+### Placement flag
+
+Pass `placementFlag` to the paywall, with the key of the flag that chose it. Impressions and purchases then carry the variation and experiment the user saw.
+
+```kotlin
+CoproductPaywall.load(
+    // ...
+    placementFlag = "main-paywall",
+)
+```
+
+The Compose `CoproductPaywall` composable takes the same `placementFlag` parameter.
+
+### Custom onboarding adapters
+
+A custom onboarding `CoproductClient` records events through the default client's shared core unless it overrides `flowAnalytics`.
+
+Set `version` on the `OnboardingFlowGraph` your adapter returns, using the version of the published flow. Without it, `answer_selected` is recorded only when the snapshot lists the flow's version, because the core holds answers until it knows the flow version. A custom `PaywallClient` can implement `AttributedPaywallClient` to receive the paywall view with each purchase.
+
 ## Known compatibility notes
 
 None at v1.0.

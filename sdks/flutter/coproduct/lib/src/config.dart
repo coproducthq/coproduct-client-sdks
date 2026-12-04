@@ -25,6 +25,7 @@ final class CoproductConfig {
     this.pollOnForeground = true,
     this.apiBaseUrl,
     this.analyticsEnabled = true,
+    this.respectsTrackingAuthorization = true,
   });
 
   /// How often the SDK checks Coproduct for updated flags.
@@ -75,8 +76,18 @@ final class CoproductConfig {
   ///
   /// Defaults to true. Set it to false until the user consents, then call
   /// `CoproductClient.setAnalyticsEnabled(true)`. Turning collection off
-  /// discards events that were waiting to send
+  /// discards events that were waiting to send. While it is off the SDK
+  /// keeps no events and makes no analytics request
   final bool analyticsEnabled;
+
+  /// Whether the SDK stops analytics events while the user has refused
+  /// tracking in Apple's App Tracking Transparency prompt, or tracking is
+  /// restricted on the device.
+  ///
+  /// Defaults to true. The SDK reads the answer and never shows the prompt.
+  /// An unanswered prompt does not stop events, and a new answer takes effect
+  /// when the app returns to the foreground. Has no effect on Android
+  final bool respectsTrackingAuthorization;
 
   @override
   bool operator ==(Object other) =>
@@ -87,7 +98,8 @@ final class CoproductConfig {
       other.endpoint == endpoint &&
       other.pollOnForeground == pollOnForeground &&
       other.apiBaseUrl == apiBaseUrl &&
-      other.analyticsEnabled == analyticsEnabled;
+      other.analyticsEnabled == analyticsEnabled &&
+      other.respectsTrackingAuthorization == respectsTrackingAuthorization;
 
   @override
   int get hashCode => Object.hash(
@@ -98,6 +110,7 @@ final class CoproductConfig {
     pollOnForeground,
     apiBaseUrl,
     analyticsEnabled,
+    respectsTrackingAuthorization,
   );
 
   CoproductConfig _withEndpoint(Uri? e) => CoproductConfig(
@@ -108,6 +121,7 @@ final class CoproductConfig {
     pollOnForeground: pollOnForeground,
     apiBaseUrl: apiBaseUrl,
     analyticsEnabled: analyticsEnabled,
+    respectsTrackingAuthorization: respectsTrackingAuthorization,
   );
 }
 

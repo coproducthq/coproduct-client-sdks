@@ -26,6 +26,8 @@ import {
   AnonymousIdCapturingSecureStore,
   setSharedAnonymousIdSource,
 } from './anonymousId';
+import { setSharedNativeClient } from './sharedNativeClient';
+import { AnalyticsConsent } from './analyticsConsent';
 
 export { CoproductClient } from './client';
 export {
@@ -153,6 +155,20 @@ export type CoproductInitializeOptions = {
    */
   apiBaseUrl?: string;
   pollOnForeground?: boolean;
+  /**
+   * Send onboarding and paywall analytics events. Defaults to true. Turn it
+   * off at runtime with CoproductClient.setAnalyticsEnabled. While it is off
+   * the SDK keeps no events and makes no analytics request.
+   */
+  analyticsEnabled?: boolean;
+  /**
+   * Stop analytics events while the user has refused tracking in Apple's App
+   * Tracking Transparency prompt, or tracking is restricted on the device.
+   * Defaults to true. The SDK reads the answer and never shows the prompt. An
+   * unanswered prompt does not stop events, and a new answer takes effect
+   * when the app becomes active again. Has no effect on Android.
+   */
+  respectsTrackingAuthorization?: boolean;
   // Per-request timeout applied by the default FetchTransport. Ignored when
   // a caller supplies their own `transport`. Mirrors iOS's
   // CoproductConfig.requestTimeout (Task 9's "Interfaces" note anticipates
@@ -178,6 +194,7 @@ type Stored = {
   timer: HostTimer;
   networkMonitor: NetworkMonitor;
   locationMonitor: LocationMonitor;
+  consent: AnalyticsConsent;
 };
 
 let stored: Stored | null = null;
@@ -231,9 +248,11 @@ export class Coproduct {
     inFlight = null;
     inFlightKey = null;
     setSharedAnonymousIdSource(undefined);
+    setSharedNativeClient(undefined);
     if (!current) return;
 
     current.timer.stop();
+    current.consent.stop();
     current.networkMonitor.stop();
     current.locationMonitor.stop();
     await current.client.shutdown();
@@ -317,6 +336,16 @@ async function runInitialize(
   const pollIntervalSecs = options.pollIntervalSecs ?? 60;
   const startupTimeoutSecs = options.startupTimeoutSecs ?? 3;
   const pollOnForeground = options.pollOnForeground ?? true;
+  // The core starts with the combined decision, so a launch after the user
+  // refused tracking never sends the events a previous launch left queued
+  const storage = NativeCoproductStorage;
+  const consent = new AnalyticsConsent({
+    hostEnabled: options.analyticsEnabled ?? true,
+    respectsTrackingAuthorization:
+      options.respectsTrackingAuthorization ?? true,
+    readTracking: () =>
+      storage.trackingAuthorization() === 'refused' ? 'refused' : 'allowed',
+  });
 
   const config: FfiConfig = {
     pollIntervalSecs: BigInt(pollIntervalSecs),
@@ -324,6 +353,7 @@ async function runInitialize(
     anonymousId: options.anonymousId,
     endpoint: options.endpoint,
     pollOnForeground,
+    analyticsEnabled: consent.isEnabled,
   };
 
   const nativeClient = await nativeInitialize(
@@ -336,11 +366,15 @@ async function runInitialize(
   ).catch((error: unknown) => {
     throw withReason(error);
   });
-  const client = new CoproductClient(nativeClient, {
-    anonymousId,
-    sdkKey,
-    apiBaseUrl: options.apiBaseUrl,
-  });
+  const client = new CoproductClient(
+    nativeClient,
+    {
+      anonymousId,
+      sdkKey,
+      apiBaseUrl: options.apiBaseUrl,
+    },
+    consent
+  );
 
   const sessionAttributes = await readSessionAttributes();
   const utmAttributes = await readUtmAttributes();
@@ -395,8 +429,17 @@ async function runInitialize(
     throw new CoproductCancelledError();
   }
 
-  stored = { sdkKey, client, timer, networkMonitor, locationMonitor };
+  stored = {
+    sdkKey,
+    client,
+    timer,
+    networkMonitor,
+    locationMonitor,
+    consent,
+  };
   setSharedAnonymousIdSource(anonymousId);
+  setSharedNativeClient(nativeClient);
+  consent.start((enabled) => client.applyAnalyticsEnabled(enabled));
   timer.start();
   networkMonitor.start();
 

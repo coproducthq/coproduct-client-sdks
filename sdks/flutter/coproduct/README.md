@@ -751,6 +751,8 @@ being silently corrected.
 | `endpoint` | Coproduct's endpoint | `http` or `https`, with a host, and no query or fragment |
 | `pollOnForeground` | `true` | Whether returning to the foreground triggers a check for updates |
 | `apiBaseUrl` | Coproduct's API | Where `identify` reports a sign-in. `http` or `https`, with a host. Override it only to target a non-production API. The paywall does not use it |
+| `analyticsEnabled` | `true` | Whether the SDK records and sends paywall, onboarding and identify events. See [Analytics consent](#analytics-consent) |
+| `respectsTrackingAuthorization` | `true` | Whether a refused App Tracking Transparency answer stops analytics events on iOS. See [Analytics consent](#analytics-consent) |
 
 ### What startupTimeout bounds
 
@@ -898,6 +900,25 @@ Coproduct sees the IP address of each request, as any server does. It uses the
 address to derive the approximate location attributes `country`, `continent`,
 `region_code`, and `city`, and a time zone, and returns them with your flags.
 See [doc/automatic_attributes.md](doc/automatic_attributes.md#location-attributes-from-coproduct).
+
+### Analytics consent
+
+The paywall and onboarding screens record events and send them to
+`https://events.coproduct.app`, or to your `endpoint` when you set one. Pass
+`analyticsEnabled: false` to record nothing and make no analytics request, or
+call `client.setAnalyticsEnabled` at any time. Turning collection off discards
+the events waiting to send. The SDK does not store the choice, so pass your
+stored consent on every launch.
+
+On iOS the SDK also follows the user's answer to Apple's App Tracking
+Transparency prompt. While the user has refused tracking, or tracking is
+restricted on the device, the SDK records nothing and sends no analytics
+request, even when `analyticsEnabled` is `true`. An unanswered prompt does not
+stop events. The SDK reads the answer and never shows the prompt, and a new
+answer takes effect when the app returns to the foreground, which includes the
+moment the prompt closes. Set `respectsTrackingAuthorization: false` to send
+events whatever the answer, for example when your privacy review treats them
+as first-party analytics.
 
 ### What the SDK stores on the device
 

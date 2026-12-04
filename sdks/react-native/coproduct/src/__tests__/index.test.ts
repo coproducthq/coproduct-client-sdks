@@ -21,7 +21,9 @@ jest.mock('react-native-keychain', () => ({
 jest.mock('react-native-permissions', () => ({
   PERMISSIONS: {
     IOS: { LOCATION_WHEN_IN_USE: 'ios.permission.LOCATION_WHEN_IN_USE' },
-    ANDROID: { ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION' },
+    ANDROID: {
+      ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION',
+    },
   },
   RESULTS: {
     UNAVAILABLE: 'unavailable',
@@ -48,6 +50,7 @@ jest.mock('../NativeCoproductStorage', () => ({
     cachesDirectoryPath: jest.fn(() => '/mock-caches'),
     readDocumentFile: jest.fn(() => null),
     writeDocumentFile: jest.fn(() => true),
+    trackingAuthorization: jest.fn(() => 'allowed'),
   },
 }));
 
@@ -146,6 +149,40 @@ describe('Coproduct.initialize', () => {
 
     expect(client.anonymousId).toBe('anon-from-core');
     expect(values.get('coproduct.anonymous_id')).toBe('anon-from-core');
+  });
+
+  it('turns analytics on by default and relays an explicit opt-out', async () => {
+    await Coproduct.initialize('cpk_mob_test');
+    expect((nativeInitialize as jest.Mock).mock.calls.at(-1)[3]).toMatchObject({
+      analyticsEnabled: true,
+    });
+
+    await Coproduct.shutdown();
+    await Coproduct.initialize('cpk_mob_test', { analyticsEnabled: false });
+    expect((nativeInitialize as jest.Mock).mock.calls.at(-1)[3]).toMatchObject({
+      analyticsEnabled: false,
+    });
+  });
+
+  it('starts analytics off when the user refused tracking', async () => {
+    const storage = jest.requireMock('../NativeCoproductStorage').default;
+    storage.trackingAuthorization.mockReturnValue('refused');
+    try {
+      await Coproduct.initialize('cpk_mob_test');
+      expect(
+        (nativeInitialize as jest.Mock).mock.calls.at(-1)[3]
+      ).toMatchObject({ analyticsEnabled: false });
+
+      await Coproduct.shutdown();
+      await Coproduct.initialize('cpk_mob_test', {
+        respectsTrackingAuthorization: false,
+      });
+      expect(
+        (nativeInitialize as jest.Mock).mock.calls.at(-1)[3]
+      ).toMatchObject({ analyticsEnabled: true });
+    } finally {
+      storage.trackingAuthorization.mockReturnValue('allowed');
+    }
   });
 
   it('publishes static device and session attributes before resolving', async () => {

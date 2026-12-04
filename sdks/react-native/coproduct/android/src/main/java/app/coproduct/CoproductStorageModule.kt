@@ -49,6 +49,11 @@ class CoproductStorageModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  // Android has no tracking prompt, so the host's own switch decides alone
+  override fun trackingAuthorization(): String {
+    return "allowed"
+  }
+
   // A file directly inside getFilesDir, or null when name is not a bare file name
   private fun documentFile(name: String): File? {
     if (name.isEmpty() || name.contains('/') || name == "." || name == "..") return null

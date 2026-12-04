@@ -37,6 +37,7 @@ public struct CoproductPaywall: View {
     let appUserId: String?
     let sdkKey: String
     let envSlug: String?
+    let placementFlag: String?
     let onPurchaseResult: (@Sendable (PurchaseResult, [Entitlement]) -> Void)?
     let onPurchaseError: (@Sendable (PaywallPurchaseError) -> Void)?
     let onDismiss: (@Sendable () -> Void)?
@@ -53,11 +54,15 @@ public struct CoproductPaywall: View {
     ///   purchases and entitlements these are. When it is omitted and the SDK has no
     ///   anonymous id yet (`Coproduct.initialize` has not run), the paywall
     ///   reports a `PaywallLoadError` through `onLoadError`.
+    /// - Parameter placementFlag: The placement flag `paywallId` was read
+    ///   from. Pass it so the paywall's events and purchases record which
+    ///   variation and experiment the user saw.
     public init(
         paywallId: String,
         appUserId: String? = nil,
         sdkKey: String,
         envSlug: String? = nil,
+        placementFlag: String? = nil,
         onPurchaseResult: (@Sendable (PurchaseResult, [Entitlement]) -> Void)? = nil,
         onPurchaseError: (@Sendable (PaywallPurchaseError) -> Void)? = nil,
         onDismiss: (@Sendable () -> Void)? = nil,
@@ -69,6 +74,7 @@ public struct CoproductPaywall: View {
         self.appUserId = appUserId
         self.sdkKey = sdkKey
         self.envSlug = envSlug
+        self.placementFlag = placementFlag
         self.onPurchaseResult = onPurchaseResult
         self.onPurchaseError = onPurchaseError
         self.onDismiss = onDismiss
@@ -80,6 +86,7 @@ public struct CoproductPaywall: View {
     public var body: some View {
         PaywallWebViewHost(
             paywallId: paywallId, appUserId: appUserId, sdkKey: sdkKey, envSlug: envSlug,
+            placementFlag: placementFlag,
             onPurchaseResult: onPurchaseResult, onPurchaseError: onPurchaseError,
             onDismiss: onDismiss, onLoadError: onLoadError,
             client: client ?? HttpPaywallClient(sdkKey: sdkKey, envSlug: envSlug),
@@ -151,6 +158,7 @@ struct PaywallWebViewHost: UIViewRepresentable {
     let appUserId: String?
     let sdkKey: String
     let envSlug: String?
+    let placementFlag: String?
     let onPurchaseResult: (@Sendable (PurchaseResult, [Entitlement]) -> Void)?
     let onPurchaseError: (@Sendable (PaywallPurchaseError) -> Void)?
     let onDismiss: (@Sendable () -> Void)?
@@ -160,7 +168,7 @@ struct PaywallWebViewHost: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
-            paywallId: paywallId, appUserId: appUserId, envSlug: envSlug,
+            paywallId: paywallId, appUserId: appUserId, envSlug: envSlug, placementFlag: placementFlag,
             onPurchaseResult: onPurchaseResult, onPurchaseError: onPurchaseError,
             onDismiss: onDismiss, onLoadError: onLoadError, client: client, bridge: bridge
         )
@@ -204,11 +212,18 @@ struct PaywallWebViewHost: UIViewRepresentable {
 
     func updateUIView(_: UIView, context _: Context) {}
 
+    /// Reports `paywall_closed` when the view leaves the screen without a
+    /// dismiss tap.
+    static func dismantleUIView(_: UIView, coordinator: Coordinator) {
+        coordinator.close()
+    }
+
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let paywallId: String
         private let appUserId: String?
         private let envSlug: String?
+        private let placementFlag: String?
         private let onPurchaseResult: (@Sendable (PurchaseResult, [Entitlement]) -> Void)?
         private let onPurchaseError: (@Sendable (PaywallPurchaseError) -> Void)?
         private let onDismiss: (@Sendable () -> Void)?
@@ -223,7 +238,7 @@ struct PaywallWebViewHost: UIViewRepresentable {
         private var revealTask: Task<Void, Never>?
 
         init(
-            paywallId: String, appUserId: String?, envSlug: String?,
+            paywallId: String, appUserId: String?, envSlug: String?, placementFlag: String?,
             onPurchaseResult: (@Sendable (PurchaseResult, [Entitlement]) -> Void)?,
             onPurchaseError: (@Sendable (PaywallPurchaseError) -> Void)?,
             onDismiss: (@Sendable () -> Void)?,
@@ -233,12 +248,18 @@ struct PaywallWebViewHost: UIViewRepresentable {
             self.paywallId = paywallId
             self.appUserId = appUserId
             self.envSlug = envSlug
+            self.placementFlag = placementFlag
             self.onPurchaseResult = onPurchaseResult
             self.onPurchaseError = onPurchaseError
             self.onDismiss = onDismiss
             self.onLoadError = onLoadError
             self.client = client
             self.bridge = bridge
+        }
+
+        /// Reports `paywall_closed` once. Safe to call more than once.
+        func close() {
+            runtime?.close()
         }
 
         func attach(webView: WKWebView, spinner: UIActivityIndicatorView) {
@@ -302,7 +323,9 @@ struct PaywallWebViewHost: UIViewRepresentable {
                 onDismiss: { [weak self] in
                     guard let self else { return }
                     Task { @MainActor in self.onDismiss?() }
-                }
+                },
+                analytics: FfiPaywallAnalytics(),
+                placementFlag: placementFlag
             )
             self.runtime = runtime
 

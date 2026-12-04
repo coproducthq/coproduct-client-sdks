@@ -16,6 +16,10 @@ export interface Spec extends TurboModule {
   // Writes a file directly inside the documents directory, replacing it
   // atomically. Returns whether the write succeeded
   writeDocumentFile(name: string, contents: string): boolean;
+  // The user's App Tracking Transparency answer: 'refused' when the user
+  // denied tracking or the device restricts it, otherwise 'allowed'. Reading
+  // it never shows the prompt. Android has no such prompt and returns 'allowed'
+  trackingAuthorization(): string;
 }
 
 // get, not getEnforcing, for the same reason as NativeCoproduct

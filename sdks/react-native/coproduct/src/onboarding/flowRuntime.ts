@@ -1,4 +1,8 @@
-import { parseCoproductAction } from './coproductAction';
+import {
+  GuardedFlowAnalytics,
+  type FlowAnalytics,
+} from '../paywall/paywallAnalytics';
+import { parseCoproductAction, type CoproductAction } from './coproductAction';
 import type { CoproductClient } from './coproductClient';
 import { LocalProgressStore } from './localProgressStore';
 import type { OnboardingFlowGraph } from './models/onboardingFlowGraph';
@@ -7,6 +11,20 @@ import type { PermissionRequestFn } from './permissions';
 import { assembleShell } from './shellAssembler';
 
 export type { PermissionRequestFn };
+
+// The track events the platform script sends that are reported as onboarding
+// events. Any other track event reaches only the host's onEvent callback
+const REPORTED_EVENTS = new Set([
+  'screen_viewed',
+  'action_tapped',
+  'flow_completed',
+  'flow_dismissed',
+]);
+
+function sameValues(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (a == null || b == null) return a === b;
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 export type FlowNavigationDecision = 'prevent' | 'navigate';
 
@@ -45,6 +63,26 @@ export class FlowRuntime {
   private readonly onNativeOperation?: NativeOperationCallback;
   private readonly requestPermissionFn: PermissionRequestFn;
   private resolveRequestFn?: ResolveRequestFn;
+  private readonly analytics?: GuardedFlowAnalytics;
+  private readonly sessionId?: string;
+  private reportedFlowId?: string;
+  private started = false;
+  private screenHtml = new Map<string, string>();
+  // The values last reported for each question, so an answer is reported once
+  // and again only when the user changes it
+  private readonly reportedAnswers = new Map<string, string[]>();
+  // Whether the flow document's version was noted. The core records an answer
+  // only when it knows the flow version
+  private versionNoted = false;
+  // Answers handed over before the version was noted, by question, with the
+  // screen they were given on. They stay pending, so the first event after the
+  // version is noted reports them again
+  private readonly pendingAnswers = new Map<
+    string,
+    { screenId: string; values: string[] }
+  >();
+  // The screen the user is on, from the latest screen_viewed
+  private currentScreenId = '';
 
   constructor(args: {
     client: CoproductClient;
@@ -57,6 +95,8 @@ export class FlowRuntime {
     onShowPaywall?: PaywallCallback;
     onNativeOperation?: NativeOperationCallback;
     requestPermission?: PermissionRequestFn;
+    /** Where the flow session's events go. Undefined records nothing. */
+    analytics?: FlowAnalytics;
   }) {
     this.client = args.client;
     this.progressStore = args.progressStore;
@@ -69,6 +109,10 @@ export class FlowRuntime {
     this.onNativeOperation = args.onNativeOperation;
     this.requestPermissionFn =
       args.requestPermission ?? defaultRequestPermission;
+    if (args.analytics != null) {
+      this.analytics = new GuardedFlowAnalytics(args.analytics);
+      this.sessionId = this.analytics.beginSession();
+    }
   }
 
   // Wired by CoproductOnboardingFlow once its WebView ref exists, so this
@@ -88,6 +132,24 @@ export class FlowRuntime {
       args.initialScreenId != null && args.initialScreenId.length > 0
         ? args.initialScreenId
         : args.graph.startScreenId;
+    this.reportedFlowId = args.flowId;
+    // Noted on every load and before flow_started, so each event of the run
+    // carries the version even when the snapshot does not list the flow
+    const version = args.graph.version;
+    if (version != null) {
+      this.analytics?.noteFlowVersion(args.flowId, version);
+      this.versionNoted = true;
+    }
+    if (!this.started) {
+      this.started = true;
+      // A resumed flow restores answers an earlier run already reported
+      for (const [key, values] of Object.entries(args.initialAnswers ?? {})) {
+        this.reportedAnswers.set(key, values);
+      }
+      this.currentScreenId = initialScreenId;
+      this.report('flow_started');
+    }
+    this.screenHtml = new Map(args.graph.screens.map((s) => [s.id, s.html]));
     return assembleShell({
       graph: args.graph,
       sdkContextAttributes: this.client.sdkContextAttributes,
@@ -112,6 +174,11 @@ export class FlowRuntime {
             answers: action.answers,
           });
         }
+        // Answers first, so the flush that follows the event sends them too
+        if (REPORTED_EVENTS.has(action.event)) {
+          this.reportNewAnswers(action);
+          this.report(action.event, action.screenId);
+        }
         await this.onEvent?.(action.event, action.screenId, action.answers);
         break;
       case 'requestPermission':
@@ -121,6 +188,9 @@ export class FlowRuntime {
         await this.onOpenUrl?.(action.url);
         break;
       case 'showPaywall':
+        // Noted before the host shows the paywall, so its impression records
+        // that the user reached it from onboarding
+        this.analytics?.notePaywallRequested(action.paywallId);
         await this.onShowPaywall?.(action.paywallId);
         break;
       case 'request':
@@ -138,6 +208,93 @@ export class FlowRuntime {
     }
 
     return 'prevent';
+  }
+
+  // Reports the flow and the screen only. The user's answers never reach track
+  private report(eventType: string, screenId?: string): void {
+    const analytics = this.analytics;
+    const sessionId = this.sessionId;
+    const flowId = this.reportedFlowId;
+    if (analytics == null || sessionId == null || flowId == null) return;
+    analytics.track({ eventType, sessionId, flowId, screenId });
+    analytics.flush();
+  }
+
+  // Every track event carries the whole flow's answers so far. The script
+  // reports a tap and the next screen_viewed in one go, and the WebView can
+  // deliver only the last of the two, so any of the four events can be the
+  // first to carry a new answer. Each event reports only the questions whose
+  // values changed since the last report, for the screen they were answered
+  // on: the tapped screen, the screen the user just left, or the screen the
+  // flow ends on
+  private reportNewAnswers(
+    action: Extract<CoproductAction, { type: 'track' }>
+  ): void {
+    let answeredOn: string;
+    if (action.event === 'screen_viewed') {
+      answeredOn =
+        this.currentScreenId === '' ? action.screenId : this.currentScreenId;
+      this.currentScreenId = action.screenId;
+    } else if (action.event === 'action_tapped' || action.screenId !== '') {
+      answeredOn = action.screenId;
+    } else {
+      answeredOn = this.currentScreenId;
+    }
+
+    if (this.versionNoted) this.reportPendingAnswers();
+
+    const changed: Record<string, string[]> = {};
+    for (const [key, values] of Object.entries(action.answers)) {
+      if (
+        !sameValues(this.reportedAnswers.get(key), values) &&
+        !sameValues(this.pendingAnswers.get(key)?.values, values)
+      ) {
+        changed[key] = values;
+      }
+    }
+    const keys = Object.keys(changed);
+    if (keys.length === 0) return;
+    this.reportAnswers(answeredOn, changed);
+    for (const key of keys) {
+      const values = changed[key]!;
+      if (this.versionNoted) {
+        this.reportedAnswers.set(key, values);
+      } else {
+        this.pendingAnswers.set(key, { screenId: answeredOn, values });
+      }
+    }
+  }
+
+  // Reports the pending answers again, each for the screen it was given on,
+  // now that the core knows the flow version
+  private reportPendingAnswers(): void {
+    if (this.pendingAnswers.size === 0) return;
+    const byScreen = new Map<string, Record<string, string[]>>();
+    for (const [key, pending] of this.pendingAnswers) {
+      const group = byScreen.get(pending.screenId) ?? {};
+      group[key] = pending.values;
+      byScreen.set(pending.screenId, group);
+    }
+    this.pendingAnswers.clear();
+    for (const [screenId, answers] of byScreen) {
+      this.reportAnswers(screenId, answers);
+      for (const [key, values] of Object.entries(answers)) {
+        this.reportedAnswers.set(key, values);
+      }
+    }
+  }
+
+  // Answers travel only through trackAnswers, and the core keeps only the
+  // values the screen's html authors as choice options
+  private reportAnswers(
+    screenId: string,
+    answers: Record<string, string[]>
+  ): void {
+    const analytics = this.analytics;
+    const flowId = this.reportedFlowId;
+    const screenHtml = this.screenHtml.get(screenId);
+    if (analytics == null || flowId == null || screenHtml == null) return;
+    analytics.trackAnswers({ flowId, screenId, screenHtml, answers });
   }
 
   private async handleRequestAction(action: {

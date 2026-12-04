@@ -22,6 +22,9 @@ import app.coproduct.paywall.PurchaseResultCallback
  * id, which `identify` links to your user on the server. If you supply your
  * own id it must be hard to guess. When it is omitted and the SDK is not
  * initialized, [onLoadError] reports it and nothing is loaded.
+ * @param placementFlag the placement flag [paywallId] was read from. Pass it
+ * so the paywall's events and purchases record which variation and
+ * experiment the user saw.
  */
 @Composable
 fun CoproductPaywall(
@@ -36,6 +39,7 @@ fun CoproductPaywall(
     onDismiss: (() -> Unit)? = null,
     client: PaywallClient? = null,
     bridge: NativePaywallBridge? = null,
+    placementFlag: String? = null,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -57,6 +61,7 @@ fun CoproductPaywall(
                     onDismiss = onDismiss,
                     client = client,
                     bridge = bridge,
+                    placementFlag = placementFlag,
                 )
             }
         },

@@ -89,4 +89,25 @@ final class OnboardingFlowGraphTests: XCTestCase {
         XCTAssertEqual(graph.screenById("s1")?.id, "s1")
         XCTAssertNil(graph.screenById("missing"))
     }
+
+    private func decodeGraph(version: String?) throws -> OnboardingFlowGraph {
+        let versionPart = version.map { #","version":\#($0)"# } ?? ""
+        let json = Data(
+            #"{"startScreenId":"s1","screens":[{"id":"s1","html":"","transitions":[],"defaultNext":{"type":"complete"}}]\#(versionPart)}"#.utf8
+        )
+        return try JSONDecoder().decode(OnboardingFlowGraph.self, from: json)
+    }
+
+    func testVersionDecodesWhenNonNegativeInteger() throws {
+        XCTAssertEqual(try decodeGraph(version: "7").version, 7)
+        XCTAssertEqual(try decodeGraph(version: "0").version, 0)
+    }
+
+    func testVersionIsNilWhenAbsentOrInvalid() throws {
+        XCTAssertNil(try decodeGraph(version: nil).version)
+        XCTAssertNil(try decodeGraph(version: "-1").version)
+        XCTAssertNil(try decodeGraph(version: "1.5").version)
+        XCTAssertNil(try decodeGraph(version: #""3""#).version)
+        XCTAssertNil(try decodeGraph(version: "null").version)
+    }
 }

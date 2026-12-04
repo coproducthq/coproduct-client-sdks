@@ -11,6 +11,11 @@ import {
   type PaywallCallback,
   type PermissionCallback,
 } from './flowRuntime';
+import {
+  FfiFlowAnalytics,
+  GuardedFlowAnalytics,
+  type FlowAnalytics,
+} from '../paywall/paywallAnalytics';
 import { LocalProgressStore } from './localProgressStore';
 import { platformScriptJs as bundledPlatformScriptJs } from './platformScript.generated';
 
@@ -24,6 +29,21 @@ export interface CoproductOnboardingFlowProps {
   onOpenUrl?: OpenUrlCallback;
   onShowPaywall?: PaywallCallback;
   onNativeOperation?: NativeOperationCallback;
+}
+
+/**
+ * Resolves the flow id the placement flag serves and notes the read. The note
+ * comes before the caller's null check, so a flag that serves no flow still
+ * logs its assignment.
+ */
+export function resolveFlowId(
+  client: CoproductClient,
+  flagKey: string,
+  analytics: FlowAnalytics
+): string | undefined {
+  const flowId = client.resolveStringFlag(flagKey);
+  new GuardedFlowAnalytics(analytics).notePlacementRead(flagKey);
+  return flowId;
 }
 
 // Renders and drives one onboarding flow, resolved from flagKey via client
@@ -49,7 +69,10 @@ export function CoproductOnboardingFlow(props: CoproductOnboardingFlowProps) {
   const progressStore = useRef(new LocalProgressStore()).current;
 
   const boot = useCallback(async (): Promise<void> => {
-    const flowId = client.resolveStringFlag(flagKey);
+    // A host adapter that supplies none still reports to the default
+    // client's shared core
+    const analytics = client.flowAnalytics ?? new FfiFlowAnalytics();
+    const flowId = resolveFlowId(client, flagKey, analytics);
     if (flowId == null) return; // no flow resolved -- caller decides the fallback UI
 
     let graph;
@@ -72,6 +95,7 @@ export function CoproductOnboardingFlow(props: CoproductOnboardingFlowProps) {
       onOpenUrl,
       onShowPaywall,
       onNativeOperation,
+      analytics,
     });
     runtimeRef.current = runtime;
 

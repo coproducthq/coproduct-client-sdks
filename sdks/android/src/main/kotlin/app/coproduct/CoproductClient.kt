@@ -82,6 +82,9 @@ class CoproductClient internal constructor(
         get() = anonymousIdSource()
 
     // --- Typed getters (never throw) ---
+    /** The generated native client, for the SDK's own analytics seams */
+    internal val native: NativeCoproductClient get() = inner
+
     fun getBool(key: String, default: Boolean): Boolean = inner.getBool(key, default)
     override fun getString(key: String, default: String): String = inner.getString(key, default)
     fun getInt(key: String, default: Long): Long = inner.getInt(key, default)
@@ -129,6 +132,18 @@ class CoproductClient internal constructor(
                 return@enqueue
             }
             identifyLinker?.link(userId, linkAnonymous)
+        }
+    }
+
+    /**
+     * Turns analytics collection on or off at runtime. Turning it off discards
+     * buffered events. The SDK does not store the choice.
+     */
+    fun setAnalyticsEnabled(enabled: Boolean) {
+        try {
+            inner.setAnalyticsEnabled(enabled)
+        } catch (error: Throwable) {
+            Log.e(LOG_TAG, "setAnalyticsEnabled failed", error)
         }
     }
 

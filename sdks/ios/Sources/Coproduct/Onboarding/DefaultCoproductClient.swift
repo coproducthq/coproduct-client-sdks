@@ -34,6 +34,7 @@ public struct DefaultCoproductClient: CoproductClient {
 
     public var sdkContextAttributes: [String: AttributeValue] { [:] }
     public var sdkContextSegmentKeys: Set<String> { [] }
+    public var flowAnalytics: FlowAnalytics? { FfiFlowAnalytics() }
 
     public func refresh() async {
         guard let client = Instances.shared.defaultInstance() else { return }
