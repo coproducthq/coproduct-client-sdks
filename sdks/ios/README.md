@@ -132,7 +132,7 @@ In a `Package.swift`, add the package to your dependencies:
 
 <!-- x-release-please-start-version -->
 ```swift
-.package(url: "https://github.com/coproducthq/coproduct-ios-sdk", from: "0.0.0"),
+.package(url: "https://github.com/coproducthq/coproduct-ios-sdk", from: "1.0.0"),
 ```
 <!-- x-release-please-end -->
 
