@@ -76,7 +76,6 @@ const iosConfig = {
     'sdks/ios': {
       'release-type': 'simple',
       component: 'ios',
-      'skip-changelog': true,
       'extra-files': [
         { type: 'generic', path: 'Sources/Coproduct/SDKVersion.swift' },
         { type: 'generic', path: 'README.md' },
@@ -86,21 +85,23 @@ const iosConfig = {
 };
 const iosOut = (lines) => updates(lines).replace('release react-native 1.0.3', 'release ios 1.0.0');
 const iosFiles = [
+  'sdks/ios/CHANGELOG.md',
   'sdks/ios/version.txt',
   'sdks/ios/Sources/Coproduct/SDKVersion.swift',
   'sdks/ios/README.md',
   manifestPath,
 ];
 
-test('skip-changelog package does not require CHANGELOG.md', () => {
+test('ios release PR passes with every file updated', () => {
   assert.deepEqual(assertDryRun(iosOut(iosFiles), iosConfig, manifestPath), []);
 });
 
-test('a package without skip-changelog still requires CHANGELOG.md', () => {
-  const withChangelog = {
-    packages: { 'sdks/ios': { ...iosConfig.packages['sdks/ios'], 'skip-changelog': false } },
-  };
-  const problems = assertDryRun(iosOut(iosFiles), withChangelog, manifestPath);
+test('ios requires CHANGELOG.md like the other packages', () => {
+  const problems = assertDryRun(
+    iosOut(iosFiles.filter((f) => !f.endsWith('CHANGELOG.md'))),
+    iosConfig,
+    manifestPath
+  );
   assert.match(problems[0], /ios: the release PR would not update sdks\/ios\/CHANGELOG\.md/);
 });
 

@@ -18,7 +18,7 @@ run() {
 }
 run "node tests" node --test 'scripts/release/**/*.test.mjs'
 for t in scripts/release/*.test.sh scripts/release/react-native/*.test.sh scripts/release/flutter/*.test.sh scripts/docs/*.test.sh \
-    scripts/release/ios/publish-mirror.test.sh scripts/release/ios/handoff.test.sh scripts/release/ios/changelog-check.test.sh; do
+    scripts/release/ios/publish-mirror.test.sh scripts/release/ios/handoff.test.sh; do
   run "$t" bash "$t"
 done
 if [ -n "$failed" ]; then

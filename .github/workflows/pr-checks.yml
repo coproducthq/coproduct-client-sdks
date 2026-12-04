@@ -266,11 +266,6 @@ jobs:
             echo "::error title=iOS release script tests failed::$failed"
             exit 1
           fi
-      # The first iOS release PR carries a hand-written 1.0.0 changelog entry,
-      # because release-please skips the iOS changelog
-      - name: Check the iOS 1.0.0 changelog entry
-        shell: bash
-        run: scripts/release/ci-report.sh "iOS changelog" -- scripts/release/ios/changelog-check.sh
       - name: Build the simulator xcframework
         if: needs.select.outputs.ios_sdk == 'true'
         shell: bash

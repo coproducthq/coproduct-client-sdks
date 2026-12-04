@@ -200,7 +200,6 @@ const IOS = 'sdks/ios';
 const IOS_CONFIG = {
   'release-type': 'simple',
   component: 'ios',
-  'skip-changelog': true,
   'extra-files': [{ type: 'generic', path: 'Sources/Coproduct/SDKVersion.swift' }],
 };
 
