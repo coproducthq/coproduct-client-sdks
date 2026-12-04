@@ -152,7 +152,7 @@ import Coproduct
 
 #### **Optional location support**
 
-GPS geo-fencing and the location step in onboarding flows live in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use either, add the product next to `Coproduct`. In Xcode, click **+** under your target's **General > Frameworks, Libraries, and Embedded Content** and choose `CoproductLocation`. In a `Package.swift`:
+GPS geo-fencing and the location step in onboarding flows live in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use either, add the product next to `Coproduct`. If you didn't add it in step 4, click **+** in Xcode under your target's **General > Frameworks, Libraries, and Embedded Content** and choose `CoproductLocation`. In a `Package.swift`:
 
 ```swift
 .product(name: "CoproductLocation", package: "coproduct-ios-sdk"),
