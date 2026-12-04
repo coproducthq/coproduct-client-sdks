@@ -1227,11 +1227,12 @@ the version, once pub.dev serves that version as latest. If nobody does, the doc
 stay on the previous version until a later release, whose own "Release the docs"
 job moves them to that release.
 
-#### iOS and Android version identity
+#### Android version identity
 
-The React Native and Flutter pipelines check version identity automatically.
-For iOS and Android, confirm by hand before publishing, as Release Identity in
-`AGENTS.md` describes:
+The React Native, Flutter, and iOS pipelines check version identity
+automatically. iOS reads its `User-Agent` version from `SDKVersion.swift`, which
+the release PR moves with the manifest. For Android, confirm by hand before
+publishing, as Release Identity in `AGENTS.md` describes:
 
 - [ ] The `User-Agent` version (`coproduct-<platform>/<version>`) equals the
       version being published, and carries no `-dev` suffix.

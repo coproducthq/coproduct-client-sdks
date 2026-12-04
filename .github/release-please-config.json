@@ -19,6 +19,16 @@
         { "type": "generic", "path": "ios/coproduct.podspec" },
         { "type": "generic", "path": "README.md" }
       ]
+    },
+    "sdks/ios": {
+      "release-type": "simple",
+      "component": "ios",
+      "release-as": "1.0.0",
+      "skip-changelog": true,
+      "extra-files": [
+        { "type": "generic", "path": "Sources/Coproduct/SDKVersion.swift" },
+        { "type": "generic", "path": "README.md" }
+      ]
     }
   }
 }

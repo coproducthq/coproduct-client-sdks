@@ -17,9 +17,11 @@ export function assertDryRun(output, config, manifestPath) {
   for (const [path, pkg] of Object.entries(config.packages ?? {})) {
     const sdk = pkg.component ?? path;
     if (!new RegExp(`^title: .*release ${sdk} `, 'm').test(output)) continue;
-    const expected = [join(path, 'CHANGELOG.md'), manifestPath];
+    const expected = [manifestPath];
+    if (pkg['skip-changelog'] !== true) expected.push(join(path, 'CHANGELOG.md'));
     if (pkg['release-type'] === 'node') expected.push(join(path, 'package.json'));
     if (pkg['release-type'] === 'dart') expected.push(join(path, 'pubspec.yaml'));
+    if (pkg['release-type'] === 'simple') expected.push(join(path, 'version.txt'));
     for (const extra of pkg['extra-files'] ?? []) {
       expected.push(join(path, typeof extra === 'string' ? extra : extra.path));
     }

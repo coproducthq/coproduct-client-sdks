@@ -12,7 +12,7 @@
    claude mcp add --transport http coproduct https://mcp.coproduct.app/mcp
    ```
 3. **Prompt** your agent: `Integrate the Coproduct iOS SDK`
-   - Generates your project key and wires the SDK into your app as a local Swift package, since it is not yet on a package registry.
+   - Generates your project key and adds the SDK to your app with Swift Package Manager.
 4. **Prompt** your agent: `Create a new onboarding with 5 steps`
 5. **Prompt** your agent: `Rebuild and open the app`
 
@@ -52,11 +52,11 @@ Or add it manually in your MCP settings:
 In Claude Desktop, you can also add Coproduct from the [Claude connectors directory](https://claude.com/docs/connectors/directory).
 
 For other MCP-compatible tools (Cursor, Codex, etc.), add https://mcp.coproduct.app/mcp as an HTTP MCP server in your tool's configuration.
-When you first use a Coproduct tool, your agent will prompt you to sign in and grant access. Approve the request in the browser — you'll be redirected back automatically.
+When you first use a Coproduct tool, your agent will prompt you to sign in and grant access. Approve the request in the browser, and the browser sends you back automatically.
 
 ### **Getting your SDK key & environments**
 
-Each environment in Coproduct has its own mobile SDK key — formatted as `cpk_mob_` followed by 32 characters. SDK keys are generated exclusively through your AI coding tool via the Coproduct MCP integration — there is no manual button to generate keys in the dashboard.
+Each environment in Coproduct has its own mobile SDK key, formatted as `cpk_mob_` followed by 32 characters. Your AI coding tool generates SDK keys through the Coproduct MCP integration. The dashboard has no button to generate them.
 
 #### **1. Prompt your agent to generate the key**
 
@@ -85,8 +85,8 @@ Your agent initiates a rotation and returns a one-time confirmation link. Openin
 
 Use the key corresponding to the environment you want flags evaluated against:
 
-* Development or Staging — use while building features, debugging locally, and running test suites.
-* Production — use in release builds published to TestFlight or the App Store.
+* Development or Staging: use while building features, debugging locally, and running test suites.
+* Production: use in release builds published to TestFlight or the App Store.
 
 Never hardcode or commit keys into source control. Keep the key in an Xcode configuration file that is in your `.gitignore`, and read it at runtime through `Info.plist`:
 
@@ -101,9 +101,9 @@ The key still ships inside your built app, like any value the app reads at runti
 | iOS deployment target | 15.0+ |
 | :---- | :---- |
 | Package manager | Swift Package Manager |
-| Swift language mode | Swift 5 (the package compiles in Swift 5 mode; works from apps in Swift 5 or Swift 6 mode) |
+| Swift language mode | Swift 5 (the package compiles in Swift 5 mode, and apps in Swift 5 or Swift 6 mode can use it) |
 | Toolchain | Swift tools version 6.0 (Xcode 16+) |
-| Platforms | iOS and the iOS Simulator only — no Mac Catalyst, macOS, tvOS, watchOS, or visionOS |
+| Platforms | iOS and the iOS Simulator only, with no Mac Catalyst, macOS, tvOS, watchOS, or visionOS |
 
 `swift build` and `swift test` target macOS by default and cannot build this package. Build and test with `xcodebuild` and an iOS Simulator destination, for example `xcodebuild test -scheme YourScheme -destination 'platform=iOS Simulator,name=iPhone 16'`.
 
@@ -112,26 +112,34 @@ The key still ships inside your built app, like any value the app reads at runti
 ### **Prompting your agent**
 
 ```prompt
-Add the Coproduct iOS SDK to this app as a local Swift package, following
-sdks/ios/BUILDING.md in the coproduct-client-sdks repository to build
-CoproductFFI.xcframework from source, then add the Coproduct product to the
-app target.
+Add the Coproduct iOS SDK to this app with Swift Package Manager from
+https://github.com/coproducthq/coproduct-ios-sdk, and add the Coproduct
+product to the app target.
 ```
 
 ### **Manual reference**
 
-The SDK is not yet on a package registry. Build `CoproductFFI.xcframework` from source per `sdks/ios/BUILDING.md`, then add the `sdks/ios` directory as a local package:
+The SDK installs with Swift Package Manager from https://github.com/coproducthq/coproduct-ios-sdk. The package ships its native core as a prebuilt binary, so building your app needs only Xcode.
 
-In Xcode, choose **File > Add Package Dependencies**, choose **Add Local...**, and select the `sdks/ios` directory. Add the `Coproduct` library to your app target.
+In Xcode:
 
-In a `Package.swift`, add it as a local package and depend on the product:
+1. Choose **File > Add Package Dependencies…**.
+2. Paste `https://github.com/coproducthq/coproduct-ios-sdk` into the search field.
+3. Keep the **Up to Next Major Version** dependency rule, and click **Add Package**.
+4. In the product list, set `Coproduct` to your app target. Set `CoproductLocation` to your app target only if you use GPS geo-fencing, and leave it at **None** otherwise.
 
+In a `Package.swift`, add the package to your dependencies:
+
+<!-- x-release-please-start-version -->
 ```swift
-.package(path: "../path/to/sdks/ios")
+.package(url: "https://github.com/coproducthq/coproduct-ios-sdk", from: "0.0.0"),
 ```
+<!-- x-release-please-end -->
+
+Then add the product to your target's dependencies:
 
 ```swift
-.product(name: "Coproduct", package: "ios")
+.product(name: "Coproduct", package: "coproduct-ios-sdk"),
 ```
 
 Import it where you read flags:
@@ -140,11 +148,35 @@ Import it where you read flags:
 import Coproduct
 ```
 
-Once the SDK is published, installing it with a package URL and version replaces this local reference.
+#### **Optional location support**
+
+GPS geo-fencing lives in the separate `CoproductLocation` product, so an app that never uses location never links CoreLocation. To use it, add the product next to `Coproduct`:
+
+```swift
+.product(name: "CoproductLocation", package: "coproduct-ios-sdk"),
+```
+
+Then import it and call `Coproduct.registerLocationSupport()` once at launch, before `initialize`. In a SwiftUI app, your `App`'s `init()` is a good place:
+
+```swift
+import Coproduct
+import CoproductLocation
+import SwiftUI
+
+@main
+struct MyApp: App {
+    init() {
+        Coproduct.registerLocationSupport()
+    }
+    // ...
+}
+```
+
+[Segmentation by GPS location](#segmentation-by-gps-location-geo-fencing) covers the rest of the setup, including the `Info.plist` entry the permission prompt needs.
 
 ## **Basic integration**
 
-Initialize the SDK once at app startup — typically in your `App`'s root scene.
+Initialize the SDK once at app startup, typically in your `App`'s root scene.
 
 ### **Prompting your agent**
 
@@ -192,7 +224,7 @@ The SDK loads your flags from the on-device cache immediately so the client is r
 
 ## **Onboarding flows**
 
-Coproduct allows authoring and publishing interactive, multi-step onboarding flows directly on the platform. The flow content is fetched dynamically at runtime — zero onboarding screen code or layouts need to be bundled into your binary.
+Coproduct allows authoring and publishing interactive, multi-step onboarding flows directly on the platform. The SDK fetches the flow content at runtime, so your binary bundles no onboarding screen code or layouts.
 
 ### **Creating an onboarding flow**
 
@@ -269,9 +301,9 @@ struct OnboardingScreen: View {
 }
 ```
 
-* Runtime content loading — the flow graph is fetched by `flowId`, the value the `flagKey` resolves to.
-* Automatic progress persistence — answers and the current screen are preserved in on-device storage; resuming an interrupted flow happens seamlessly.
-* Debug drawer — in `DEBUG` builds, a built-in overlay allows refreshing content or resetting progress to test the experience end-to-end.
+* Runtime content loading: the SDK fetches the flow graph by `flowId`, the value the `flagKey` resolves to.
+* Automatic progress persistence: the SDK keeps answers and the current screen in on-device storage, so an interrupted flow resumes where the user left off.
+* Debug drawer: in `DEBUG` builds, a built-in overlay refreshes content or resets progress so you can test the experience end-to-end.
 * `client` defaults to needing no host wiring: `DefaultCoproductClient()` resolves the flag and fetches the flow directly through this SDK's existing flag/identity client.
 
 ### **Native interactions & lifecycle callbacks**
@@ -289,7 +321,7 @@ Authored screens can prompt the user for native OS permissions (e.g. a push noti
 
 #### **2. Waiting for API calls (onNativeOperation & onLoad)**
 
-Onboarding screens frequently need data that doesn't exist until the user answers prior questions — such as computing a custom diet plan, querying a credit limit, or reserving a username.
+Onboarding screens frequently need data that doesn't exist until the user answers prior questions, such as computing a custom diet plan, querying a credit limit, or reserving a username.
 
 * The `onLoad` hook: In the Coproduct dashboard, any screen can be configured with an `onLoad` operation name (e.g. `operation: "fetchRecommendedPlan"`, `timeoutMs: 5000`).
 * Instant suspension: The moment the user navigates to that screen, the flow pauses and presents a native loading spinner while calling your app's `onNativeOperation(operation, params)`.
@@ -301,10 +333,10 @@ Onboarding screens frequently need data that doesn't exist until the user answer
 Every screen transition and user interaction emits a lifecycle event through `onEvent(event, screenId, answers)`:
 
 * Events emitted:
-  * `screen_viewed` — fires whenever a screen is rendered.
-  * `action_tapped` — fires when buttons, choice cards, or inputs are tapped.
-  * `flow_completed` — fires when the user successfully reaches the end of the onboarding flow.
-  * `flow_dismissed` — fires when the user taps a close or skip button.
+  * `screen_viewed`: fires whenever a screen renders.
+  * `action_tapped`: fires when the user taps a button, choice card, or input.
+  * `flow_completed`: fires when the user reaches the end of the onboarding flow.
+  * `flow_dismissed`: fires when the user taps a close or skip button.
 * Cumulative answers dictionary: Every event carries all answers collected up to that moment (form inputs, choice selections, and native API responses).
 * Analytics integration: Plug `onEvent` directly into your analytics pipeline (PostHog, Segment, Mixpanel, Firebase) to track conversion funnels without manual instrumentation across individual screens.
 
@@ -317,16 +349,16 @@ Every screen transition and user interaction emits a lifecycle event through `on
 
 Every onboarding flow can be reviewed and previewed in the [Coproduct dashboard](https://dash.coproduct.app) under Onboarding:
 
-* Visual flow inspection — explore the screen graph, screen transitions, default navigation branches, and `onLoad` asynchronous hooks.
-* Interactive preview — click through the experience as a user would, previewing copy, form inputs, and animations before releasing.
-* Deployment status — see exactly which draft or published version is pinned to each environment (Development, Production).
+* Visual flow inspection: explore the screen graph, screen transitions, default navigation branches, and `onLoad` asynchronous hooks.
+* Interactive preview: click through the experience as a user would, previewing copy, form inputs, and animations before releasing.
+* Deployment status: see exactly which draft or published version is pinned to each environment (Development, Production).
 
 ### **Multiple onboarding flows & variant testing**
 
 Because an onboarding flag (e.g. `welcome-onboarding`) is a standard Coproduct string flag, its variations return flow IDs (`flowId`). This enables you to deploy multiple onboarding flows and test them across different variations and user segments without changing any mobile code:
 
 * A/B test onboarding journeys: Point variation A to `flow-express` (e.g. 2 quick screens) and variation B to `flow-guided` (e.g. 4 interactive screens). Split traffic 50/50 with a percentage rollout rule to see which yields higher completion and sign-up conversion.
-* Segment-specific onboarding: Serve tailored onboarding experiences depending on user attributes — such as showing a B2B flow for users with corporate email domains, or a simplified flow for users coming from specific marketing campaigns.
+* Segment-specific onboarding: Serve tailored onboarding experiences depending on user attributes, such as showing a B2B flow for users with corporate email domains, or a simplified flow for users coming from specific marketing campaigns.
 * Zero app updates: Swap variations, point to a brand-new flow, or change targeting rules remotely. The app simply queries the flag and immediately loads whichever flow ID it resolves to.
 
 #### **Prompting your agent for variant testing**
@@ -472,8 +504,8 @@ struct PaywallSheet: View {
 }
 ```
 
-* Live StoreKit2 pricing — local currency formats, subscription period terms, and trial labels are resolved natively and injected into the paywall automatically.
-* Built-in purchase bridge — uses `StoreKitPaywallBridge` out of the box, with automatic transaction recording and backend entitlement synchronization. Restoring only ever returns subscriptions and lifetime (non-consumable) purchases, an Apple platform limitation, not a gap in this SDK.
+* Live StoreKit2 pricing: the SDK resolves local currency formats, subscription period terms, and trial labels natively and injects them into the paywall automatically.
+* Built-in purchase bridge: uses `StoreKitPaywallBridge` out of the box, with automatic transaction recording and backend entitlement synchronization. Restoring only ever returns subscriptions and lifetime (non-consumable) purchases, an Apple platform limitation, not a gap in this SDK.
 
 ### **Who a purchase belongs to**
 
@@ -743,24 +775,24 @@ Target a flag or segment by a **geo-fence**: a center latitude/longitude and a r
 
 **Author the fence in the dashboard.** Create or edit a segment, add a **Location (GPS)** condition with the **within radius of** operator, and enter the center and radius. Point your flag's targeting rule at that segment. The SDK's only job is to supply the device's position as the `device_location` attribute.
 
-**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`, the same way you added `Coproduct` (for a `Package.swift`, `.product(name: "CoproductLocation", package: "ios")`), and import it where you use location:
+**Location is opt-in, and it lives in its own product.** The `Coproduct` product never links CoreLocation. Add the `CoproductLocation` library to your app target next to `Coproduct`, the same way you added `Coproduct` (for a `Package.swift`, `.product(name: "CoproductLocation", package: "coproduct-ios-sdk")`), and import it where you use location:
 
 ```swift
 import Coproduct
 import CoproductLocation
 ```
 
-Call `registerLocationSupport()` once at launch, before `initialize`. It shows no prompt and reads nothing, and calling it again is harmless:
+Call `registerLocationSupport()` once at launch, before `initialize`. It shows no prompt and reads no location, and calling it again is harmless:
 
 ```swift
 Coproduct.registerLocationSupport()
 ```
 
-An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, but they run after `initialize`, so call `registerLocationSupport()` before `initialize` too if you want the saved location restored at launch. Without registration, an onboarding location step answers "denied" and the SDK logs the product and the lines to add.
+An app that uses location only through an onboarding flow needs just this call, because the flow's location step then reaches the real permission request. `enableLocation()`, `setLocationUpdateInterval(_:)`, and `refreshLocation()` register support themselves, but they run after `initialize`, so call `registerLocationSupport()` before `initialize` too if you want the saved location restored at launch. Without registration, an onboarding location step answers "denied" and the SDK logs a message naming the product and the call to add.
 
 The SDK takes no GPS reading at `initialize`, and no permission prompt appears until you call `enableLocation()` or a flow asks for location.
 
-The SDK saves the last location it read and restores it at launch, so a geo-fence evaluates before a fresh fix arrives. Call `registerLocationSupport()` before `initialize` so the saved location is restored. When a user turns location off for your app, the SDK stops using their saved location, so they stop matching location-based rules. If they turn it off while your app is running, location targeting stops from the next launch.
+The SDK saves the last location it read and, when support is registered before `initialize`, restores it at launch, so a geo-fence evaluates before a fresh fix arrives. When a user turns location off for your app, the SDK stops using their saved location, so they stop matching location-based rules. If they turn it off while your app is running, location targeting stops from the next launch.
 
 ```swift
 // Request permission and start supplying device_location.
@@ -777,7 +809,7 @@ await Coproduct.refreshLocation()
 
 **When the permission popup appears:** the first time you call `enableLocation()` (or `setLocationUpdateInterval()`), never at startup, and only once. `enableLocation()` calls `requestWhenInUseAuthorization()`. Add `NSLocationWhenInUseUsageDescription` to your `Info.plist`, or iOS suppresses the prompt and permission is denied. An app that does not use `CoproductLocation` does not need it.
 
-**Inside/outside is delivered through the flag you already observe** — there is no separate geo-fence callback. When the device crosses the fence, the flag re-evaluates and your existing observation fires with the new value.
+**Inside/outside is delivered through the flag you already observe.** There is no separate geo-fence callback. When the device crosses the fence, the flag re-evaluates and your existing observation fires with the new value.
 
 **Fail-safe:** if permission is denied or location services are off, `device_location` stays unset and geo-fence rules fall through to the flag's default variation. No errors, no crash.
 
