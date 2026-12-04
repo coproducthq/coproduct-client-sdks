@@ -1,4 +1,4 @@
-## 1.0.0 - 2026-12-04
+## 1.0.0 - 2026-12-03
 
 The first public release of the Coproduct iOS SDK, installed with Swift Package
 Manager from https://github.com/coproducthq/coproduct-ios-sdk. It evaluates
