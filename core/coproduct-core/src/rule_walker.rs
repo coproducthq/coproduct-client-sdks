@@ -4,7 +4,7 @@ use crate::bucketing::bucket_for_vectors;
 use crate::condition::evaluate_condition;
 use crate::context::EvaluationContext;
 use crate::snapshot::{
-    ConditionOutcome, Flag, Rollout, Segment, TargetingRule, condition_contains_unknown,
+    BucketBy, ConditionOutcome, Flag, Rollout, Segment, TargetingRule, condition_contains_unknown,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,8 +69,7 @@ pub fn walk_rules(
     {
         return RuleWalkResult::CircuitBreak;
     }
-    let targeting_key = ctx.targeting_key();
-    if targeting_key.is_empty() {
+    if ctx.targeting_key().is_empty() {
         return RuleWalkResult::Fallthrough;
     }
     for rule in &flag.targeting_rules {
@@ -81,7 +80,10 @@ pub fn walk_rules(
             ConditionOutcome::NoMatch | ConditionOutcome::Indeterminate => continue,
             ConditionOutcome::CircuitBreak => return RuleWalkResult::CircuitBreak,
             ConditionOutcome::Match => {
-                if let Some(variation) = apply_coverage_and_rollout(rule, targeting_key) {
+                let Some(bucket_key) = bucket_key(rule, ctx) else {
+                    continue;
+                };
+                if let Some(variation) = apply_coverage_and_rollout(rule, bucket_key) {
                     return RuleWalkResult::Match {
                         rule_id: rule.rule_id.clone(),
                         variation,
@@ -91,6 +93,16 @@ pub fn walk_rules(
         }
     }
     RuleWalkResult::Fallthrough
+}
+
+/// The identifier that seeds this rule's buckets. `None` means the rule asks for
+/// a bucketing mode this build does not know, so the walk skips it
+fn bucket_key<'a>(rule: &TargetingRule, ctx: &'a EvaluationContext) -> Option<&'a str> {
+    match rule.bucket_by {
+        None | Some(BucketBy::TargetingKey) => Some(ctx.targeting_key()),
+        Some(BucketBy::AnonymousId) => Some(ctx.anonymous_id()),
+        Some(BucketBy::Unknown) => None,
+    }
 }
 
 fn apply_coverage_and_rollout(rule: &TargetingRule, targeting_key: &str) -> Option<String> {

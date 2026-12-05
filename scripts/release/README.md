@@ -78,7 +78,7 @@ flutter/
 
 | Script | Does |
 |---|---|
-| `ci/setup-toolchains.sh` | Installs FVM, both Flutter toolchains, Rust from `rust-toolchain.toml`, `cargo-ndk`, the codegen and the NDK, selects Xcode, then runs `preflight.sh`. `--publish` installs only the primary Flutter |
+| `ci/setup-toolchains.sh` | Installs FVM, both Flutter toolchains, Rust from `rust-toolchain.toml`, `cargo-ndk`, the codegen, `cargo-expand` and the NDK, selects Xcode, then runs `preflight.sh`. `--publish` installs only the primary Flutter |
 | `ci/handoff.sh` | Packs the stage, seal and build stamp into one tar and prints its SHA-256, and unpacks it only after checking that hash and refusing any entry that is not a plain file or directory |
 
 `publish.sh` refuses a stage inside a git repository, so a handoff unpacked
@@ -103,6 +103,31 @@ the architecture its own path claimed.
 
 **When you add a gate, add its mutation.** The question to answer is not "does
 this pass on a good package" but "what would still get through".
+
+## The iOS pipeline
+
+Full runbook, the mirror checklist, and the bad-version procedure: the **iOS**
+section of [`DEVELOPMENT.md`](../../DEVELOPMENT.md). This file maps the pipeline
+to the files that implement it. Everything lives in `ios/`, and the xcframework
+is built by `scripts/package/ios-release-xcframework.sh`.
+
+| File | Role |
+|---|---|
+| `ios/release.sh` | Orchestrator: builds, audits licenses, stages, and gates one release. PR checks and the publish workflow both run it |
+| `ios/stage-mirror.sh` | Stages the mirror tree, the release asset, its checksum, and a local copy the gates build against |
+| `ios/manifest.mjs` | Writes and checks the generated `Package.swift` |
+| `ios/gates.sh` | Builds and launches the consumer apps on the staged package and checks the device archives |
+| `ios/boot-sim.sh`, `ios/launch.sh` | Boot a simulator and launch an app against a local fixture server |
+| `ios/handoff.sh` | Packs the stage into one tar for the publish job and unpacks it against a SHA-256 |
+| `ios/publish-mirror.sh` | Publishes the stage to the mirror. Exits 0 published or already published, 3 mismatch, 4 version is not the tag, 5 immutable releases off, anything else retryable |
+| `ios/confirm.sh` | Has a fresh app install the published release from the mirror and reach a ready SDK |
+| `ios/release-mode.mjs`, `ios/finalize.mjs` | Decide whether a run may release, and whether a failed publish marks the draft release |
+| `ios/privacy-check.sh` | Holds the privacy manifests to the facts they declare |
+| `sdk-isolation-check.sh` | Proves an iOS change leaves the React Native and Flutter release setup alone |
+
+The workflow is `.github/workflows/publish-ios.yml`. The `ios` and
+`ios-release-archive` jobs in `pr-checks.yml` run the script tests and the same
+`release.sh` on pull requests.
 
 ## Related scripts outside this directory
 

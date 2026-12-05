@@ -3,15 +3,15 @@ name: Release Please
 # On every push to main, opens or updates the release PRs. When a release PR
 # merges, tags it, creates its draft GitHub release, and starts that package's
 # publish workflow on the tag: publish.yml for React Native, publish-flutter.yml
-# for Flutter. Run it by hand with a tag to start that workflow again for a
-# release whose dispatch was lost
+# for Flutter, publish-ios.yml for iOS. Run it by hand with a tag to start that
+# workflow again for a release whose dispatch was lost
 on:
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to publish again, for example react-native-v1.1.0 or flutter-v1.3.0"
+        description: "Existing release tag to publish again, for example react-native-v1.1.0, flutter-v1.3.0, or ios-v1.0.0"
         required: true
         type: string
 
@@ -148,14 +148,62 @@ jobs:
           done
           echo "::error::Could not start publish-flutter.yml on $TAG after 3 attempts. Re-run this workflow by hand with tag $TAG"
           exit 1
+      # iOS's pair mirrors Flutter's, with its own token, so a manual run with
+      # an iOS tag starts only publish-ios.yml
+      - id: ios-dispatch-token
+        if: always() && (steps.rp.outputs['sdks/ios--release_created'] == 'true' || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'ios-v')))
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+      - name: Start publish-ios.yml on the release tag
+        if: always() && (steps.rp.outputs['sdks/ios--release_created'] == 'true' || (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'ios-v')))
+        env:
+          GH_TOKEN: ${{ steps.ios-dispatch-token.outputs.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.rp.outputs['sdks/ios--tag_name'] }}
+        shell: bash
+        run: |
+          # The tag can come from a person, so it is checked before anything
+          # prints it, and printed only escaped until then
+          if ! [[ "$TAG" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf '::error::%q is not a release tag like ios-v1.2.3\n' "$TAG"
+            exit 1
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::No release App token, so publish-ios.yml cannot be started. Re-run this workflow by hand with tag $TAG once the token step works"
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null; then
+            echo "::error::Tag $TAG does not exist"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if response=$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/publish-ios.yml/dispatches" \
+              -f ref="$TAG" -F return_run_details=true); then
+              url=$(jq -r '.html_url // empty' <<< "$response" 2>/dev/null || true)
+              if [ -z "$url" ]; then
+                echo "::error::The dispatch returned no run URL: $response"
+                exit 1
+              fi
+              echo "Started publish-ios.yml on $TAG: $url"
+              echo "Publish run for $TAG: $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Dispatch attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 10; fi
+          done
+          echo "::error::Could not start publish-ios.yml on $TAG after 3 attempts. Re-run this workflow by hand with tag $TAG"
+          exit 1
       # Each dispatch above runs by hand only for its own tag prefix, so a tag
-      # with neither prefix would otherwise end a manual run green with nothing
-      # started
+      # with none of the prefixes would otherwise end a manual run green with
+      # nothing started
       - name: Refuse a manual tag no publish workflow takes
-        if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.tag, 'react-native-v') && !startsWith(inputs.tag, 'flutter-v')
+        if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.tag, 'react-native-v') && !startsWith(inputs.tag, 'flutter-v') && !startsWith(inputs.tag, 'ios-v')
         env:
           TAG: ${{ inputs.tag }}
         shell: bash
         run: |
-          printf '::error::%q is not a release tag like react-native-v1.2.3 or flutter-v1.2.3, so nothing was started\n' "$TAG"
+          printf '::error::%q is not a release tag like react-native-v1.2.3, flutter-v1.2.3, or ios-v1.2.3, so nothing was started\n' "$TAG"
           exit 1

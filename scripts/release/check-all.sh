@@ -24,6 +24,15 @@ if printf '%s\n' "$changed" | grep -qE '^(sdks/react-native/|scripts/release/rea
   run "README examples compile" bash -c 'cd sdks/react-native/coproduct && yarn build >/dev/null && scripts/readme-typecheck.sh'
   run "Optional paywall packages" node scripts/release/react-native/optional-peers.mjs
 fi
+# The React Native and Flutter copies of the framework privacy manifest must
+# match the iOS one, so they select the check too, as in the PR checks
+if printf '%s\n' "$changed" | grep -qE '^(sdks/ios/|scripts/release/ios/|ffi/coproduct-ffi-frb/apple/PrivacyInfo\.xcprivacy$|sdks/react-native/coproduct/native/PrivacyInfo\.xcprivacy$)'; then
+  if command -v plutil >/dev/null 2>&1; then
+    run "iOS privacy manifests" scripts/release/ios/privacy-check.sh
+  else
+    echo "- iOS privacy manifests skipped: privacy-check.sh needs plutil, which only macOS has. The PR checks run it"
+  fi
+fi
 echo "Release config runs in the PR checks only, because it reads the pushed branch."
 if [ -n "$failed" ]; then
   echo "Failed: $failed"

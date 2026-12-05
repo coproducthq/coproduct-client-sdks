@@ -75,3 +75,58 @@ abstract interface class StoreProofPaywallClient implements PaywallClient {
     String? purchaseToken,
   });
 }
+
+/// The paywall view a purchase came from, sent with the purchase so revenue
+/// can be credited to the variation the user saw
+class PurchaseAttribution {
+  const PurchaseAttribution({
+    required this.paywallId,
+    required this.paywallVersion,
+    required this.presentationId,
+    required this.variationKey,
+    this.experimentId,
+  });
+
+  /// The paywall the user bought from
+  final String paywallId;
+
+  /// The deployed version of that paywall
+  final int paywallVersion;
+
+  /// The id of the paywall view the purchase was made in
+  final String presentationId;
+
+  /// The variation of the placement flag that served the paywall, or
+  /// `default` when no placement flag served it
+  final String variationKey;
+
+  /// The experiment the user takes part in through that variation, or null
+  /// when the user is not an experiment participant
+  final String? experimentId;
+}
+
+/// Optional capability: a client that sends the paywall view a purchase came
+/// from along with the store's proof. The built-in [HttpPaywallClient]
+/// implements it. A client that does not is driven through
+/// [StoreProofPaywallClient.recordPurchaseWithProof] or
+/// [PaywallClient.recordPurchase], and the purchase carries no attribution.
+///
+/// A separate interface, not new parameters on an existing method, because a
+/// changed signature would break every existing implementer.
+abstract interface class AttributedPaywallClient
+    implements StoreProofPaywallClient {
+  /// POST /v1/purchases with the store's proof and, when [attribution] is
+  /// set, the paywall view the purchase came from. Throws
+  /// [PaywallServerError] on a non-2xx response.
+  Future<List<Entitlement>> recordPurchaseWithAttribution({
+    required String appUserId,
+    required String platform,
+    required String storeProductId,
+    required String storeTransactionId,
+    required DateTime purchaseDate,
+    DateTime? expiresDate,
+    String? signedTransaction,
+    String? purchaseToken,
+    PurchaseAttribution? attribution,
+  });
+}

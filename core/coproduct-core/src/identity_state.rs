@@ -63,7 +63,8 @@ pub struct IdentityState {
 
 impl IdentityState {
     pub fn new_anonymous(anonymous_id: String) -> Self {
-        let context = EvaluationContext::new(anonymous_id.clone());
+        let context =
+            EvaluationContext::new(anonymous_id.clone()).with_anonymous_id(anonymous_id.clone());
         Self {
             anonymous_id,
             kind: IdentityKind::Anonymous,

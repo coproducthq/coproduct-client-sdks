@@ -73,7 +73,7 @@ This adds the dependency to your `pubspec.yaml`:
 <!-- x-release-please-start-version -->
 ```yaml
 dependencies:
-  coproduct: ^1.5.1
+  coproduct: ^1.6.0
 ```
 <!-- x-release-please-end -->
 
@@ -156,8 +156,9 @@ once you know who is signed in. See
 [Identity and attributes](#identity-and-attributes).
 
 That is a working integration. Flag changes you make in Coproduct reach the
-running app on the next check for updates, which happens every 60 seconds and
-whenever the app returns to the foreground. See
+running app on the next check for updates, which happens every 60 seconds
+(every 2 seconds with a development or staging SDK key) and whenever the app
+returns to the foreground. See
 [Checking for updates](#checking-for-updates).
 
 ## Requirements and platform support
@@ -744,12 +745,14 @@ being silently corrected.
 
 | Field | Default | Notes |
 |---|---|---|
-| `pollInterval` | 60 seconds | How often the SDK checks for updated flags. Must be at least 30 seconds |
+| `pollInterval` | 60 seconds | How often the SDK checks for updated flags. Must be at least 30 seconds. A development or staging SDK key checks every 2 seconds instead |
 | `startupTimeout` | 5 seconds | How long `initialize` waits for the first download and the automatic attributes. Must be positive |
 | `requestTimeout` | 30 seconds | How long a single request for flags can take. Must be positive |
 | `endpoint` | Coproduct's endpoint | `http` or `https`, with a host, and no query or fragment |
 | `pollOnForeground` | `true` | Whether returning to the foreground triggers a check for updates |
 | `apiBaseUrl` | Coproduct's API | Where `identify` reports a sign-in. `http` or `https`, with a host. Override it only to target a non-production API. The paywall does not use it |
+| `analyticsEnabled` | `true` | Whether the SDK records and sends paywall, onboarding and identify events. See [Analytics consent](#analytics-consent) |
+| `respectsTrackingAuthorization` | `true` | Whether a refused App Tracking Transparency answer stops analytics events on iOS. See [Analytics consent](#analytics-consent) |
 
 ### What startupTimeout bounds
 
@@ -768,13 +771,18 @@ The SDK checks Coproduct for updated flags when it starts, then every
 `pollInterval` (60 seconds by default). A change you make in Coproduct can take
 that long to reach a running app.
 
+With an SDK key from a development or staging environment, the SDK checks every
+2 seconds instead, whatever `pollInterval` says. It learns the environment from
+the flags it downloads, so the faster pace starts right after the first check.
+A production key always uses `pollInterval`.
+
 ### Seeing a change while you develop
 
 - **Background the app and bring it back.** With `pollOnForeground` left at
   `true`, returning to the foreground triggers an immediate check. This is the
   quickest loop and needs no code change.
-- **Lower `pollInterval` while developing.** Thirty seconds is the minimum, so
-  this halves the wait at most. Backgrounding is usually quicker.
+- **Use a development or staging SDK key.** The SDK checks every 2 seconds
+  with one, so a change reaches the app almost at once.
 
 Returning to the foreground does not trigger a check while one is already
 running, while the SDK is backing off (`stale`, or when Coproduct has asked it
@@ -892,6 +900,25 @@ Coproduct sees the IP address of each request, as any server does. It uses the
 address to derive the approximate location attributes `country`, `continent`,
 `region_code`, and `city`, and a time zone, and returns them with your flags.
 See [doc/automatic_attributes.md](doc/automatic_attributes.md#location-attributes-from-coproduct).
+
+### Analytics consent
+
+The paywall and onboarding screens record events and send them to
+`https://events.coproduct.app`, or to your `endpoint` when you set one. Pass
+`analyticsEnabled: false` to record nothing and make no analytics request, or
+call `client.setAnalyticsEnabled` at any time. Turning collection off discards
+the events waiting to send. The SDK does not store the choice, so pass your
+stored consent on every launch.
+
+On iOS the SDK also follows the user's answer to Apple's App Tracking
+Transparency prompt. While the user has refused tracking, or tracking is
+restricted on the device, the SDK records nothing and sends no analytics
+request, even when `analyticsEnabled` is `true`. An unanswered prompt does not
+stop events. The SDK reads the answer and never shows the prompt, and a new
+answer takes effect when the app returns to the foreground, which includes the
+moment the prompt closes. Set `respectsTrackingAuthorization: false` to send
+events whatever the answer, for example when your privacy review treats them
+as first-party analytics.
 
 ### What the SDK stores on the device
 

@@ -40,4 +40,21 @@ class OnboardingFlowGraphTest {
         assertEquals("welcome", graph.screenById("welcome")?.id)
         assertNull(graph.screenById("missing"))
     }
+
+    private fun withVersion(raw: String) =
+        parse("""{"startScreenId":"a","version":$raw,"screens":[{"id":"a","html":"","transitions":[],"defaultNext":{"type":"complete"}}]}""")
+
+    @Test
+    fun readsANonNegativeIntegerVersion() {
+        assertEquals(4, withVersion("4").version)
+        assertEquals(0, withVersion("0").version)
+    }
+
+    @Test
+    fun ignoresAMissingOrInvalidVersion() {
+        assertNull(parse("""{"startScreenId":"a","screens":[]}""").version)
+        for (raw in listOf("-1", "1.5", "2.0", "\"3\"", "null", "true", "99999999999")) {
+            assertNull("version $raw", withVersion(raw).version)
+        }
+    }
 }

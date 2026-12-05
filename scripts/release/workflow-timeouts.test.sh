@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 fails=0
-for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml; do
+for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml; do
   if ! missing=$(ruby -ryaml -e '
     wf = YAML.load_file(ARGV[0])
     puts wf["jobs"].reject { |_, j| j.key?("timeout-minutes") }.keys
@@ -15,7 +15,7 @@ for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .g
 done
 # Every job that checks out code uses the one commit the resolve
 # job recorded, so a run never mixes two commits
-for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml; do
+for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml; do
 if ! unpinned=$(ruby -ryaml -e '
   wf = YAML.load_file(ARGV[0])
   wf["jobs"].each do |name, job|
@@ -494,10 +494,384 @@ else
   fails=$((fails + 1))
 fi
 
+# The iOS publish workflow holds the same release guarantees as Flutter's,
+# with the read-only mirror in place of pub.dev. One staged tar goes from the
+# job that built and gated it to the job that publishes it, and only that job
+# holds a mirror token that can write
+iwf=.github/workflows/publish-ios.yml
+if [ ! -f "$iwf" ]; then
+  echo "FAIL $iwf: does not exist"; fails=$((fails + 1))
+elif ! ios=$(ruby -ryaml -e '
+  wf = YAML.load_file(ARGV[0])
+  raw = File.read(ARGV[0])
+  q = "\x27"
+  jobs = wf["jobs"] || {}
+  env = ->(job) { e = job["environment"]; e.is_a?(Hash) ? e["name"] : e }
+  steps_of = ->(name) { (jobs[name] || {})["steps"] || [] }
+  needs_of = ->(name) { Array((jobs[name] || {})["needs"]) }
+  all_steps = jobs.flat_map { |name, job| (job["steps"] || []).map { |s| [name, s] } }
+  label = ->(s) { s["name"] || s["id"] || s["uses"] || s["run"].to_s.lines.first.to_s.strip }
+  problems = []
+  want_jobs = %w[resolve mode mirror-preflight build publish confirm finish-release release-docs summary mark-not-published]
+  problems << "the jobs are not exactly #{want_jobs.inspect}: #{jobs.keys.inspect}" unless jobs.keys.sort == want_jobs.sort
+  problems << "top-level permissions is not exactly contents: read" unless wf["permissions"] == { "contents" => "read" }
+
+  # Only runs the release automation starts on a tag share a group, so checks
+  # a person runs on a release tag can never displace a pending release run
+  want_group = "${{ github.ref_type == #{q}tag#{q} && github.actor_id == #{q}345134390#{q} && " \
+    "format(#{q}publish-ios-{0}#{q}, github.ref_name) || format(#{q}publish-ios-checks-{0}#{q}, github.run_id) }}"
+  group = wf.dig("concurrency", "group").to_s
+  problems << "the concurrency group is not exactly #{want_group}: #{group}" unless group == want_group
+  problems << "concurrency cancels in progress" unless wf.dig("concurrency", "cancel-in-progress") == false
+  want_title = "${{ github.ref_type == #{q}tag#{q} && github.actor_id == #{q}345134390#{q} && " \
+    "format(#{q}Publish iOS {0}#{q}, github.ref_name) || format(#{q}Publish iOS {0} (checks only)#{q}, inputs.ref || github.ref_name) }}"
+  title = wf["run-name"].to_s
+  problems << "the run title is not exactly #{want_title}: #{title}" unless title == want_title
+
+  # The mode seam: only the decision of the mode job lets publish run, and
+  # that decision reads the identity of the run, never a value a caller can set
+  mode = steps_of.("mode").find { |s| s["id"] == "mode" }
+  want_env = {
+    "ACTOR_ID" => "${{ github.actor_id }}",
+    "REF_TYPE" => "${{ github.ref_type }}",
+    "REF_NAME" => "${{ github.ref_name }}",
+    "RESOLVED_SHA" => "${{ needs.resolve.outputs.sha }}",
+    "RUN_SHA" => "${{ github.sha }}",
+  }
+  if mode.nil?
+    problems << "the mode job has no step with id: mode"
+  else
+    problems << "the mode step does not run the iOS release-mode.mjs" unless mode["run"].to_s.include?("scripts/release/ios/release-mode.mjs")
+    problems << "the mode step env is not exactly #{want_env.inspect}: #{(mode["env"] || {}).inspect}" unless mode["env"] == want_env
+  end
+
+  # Every App token scoped to the mirror is read-only except the one publish
+  # mints, and publish alone holds the OIDC token the attestation needs
+  perms = ->(s) { (s["with"] || {}).select { |k, _| k.start_with?("permission-") } }
+  mirror_tokens = all_steps.select do |_, s|
+    s["uses"].to_s.start_with?("actions/create-github-app-token@") && (s["with"] || {})["repositories"].to_s.include?("coproduct-ios-sdk")
+  end
+  writers = mirror_tokens.select { |_, s| perms.(s)["permission-contents"] != "read" }.map(&:first)
+  problems << "the jobs with a mirror token that can write are not exactly publish: #{writers.inspect}" unless writers == ["publish"]
+  want_write = { "permission-contents" => "write", "permission-administration" => "read" }
+  want_read = { "permission-contents" => "read", "permission-administration" => "read" }
+  mirror_tokens.each do |name, s|
+    w = s["with"] || {}
+    want = name == "publish" ? want_write : want_read
+    problems << "the mirror token in #{name} permissions are not exactly #{want.inspect}: #{perms.(s).inspect}" unless perms.(s) == want
+    problems << "the mirror token in #{name} is not owner: coproducthq, repositories: coproduct-ios-sdk" unless w["owner"] == "coproducthq" && w["repositories"] == "coproduct-ios-sdk"
+    problems << "the mirror token in #{name} is not minted from the release App" unless w["client-id"] == "${{ secrets.RELEASE_APP_CLIENT_ID }}" && w["private-key"] == "${{ secrets.RELEASE_APP_KEY }}"
+  end
+  # An App token with an owner and no repositories reaches every repository
+  # the App is installed on
+  all_steps.each do |name, s|
+    next unless s["uses"].to_s.start_with?("actions/create-github-app-token@")
+    w = s["with"] || {}
+    problems << "an App token in #{name} sets owner without repositories" if w.key?("owner") && w["repositories"].to_s.strip.empty?
+  end
+  %w[mirror-preflight publish].each do |name|
+    n = mirror_tokens.count { |j, _| j == name }
+    problems << "#{name} mints #{n} mirror tokens, not exactly one" unless n == 1
+  end
+  jobs.each do |name, job|
+    next if name == "publish"
+    problems << "#{name} has id-token: write" if job["permissions"].is_a?(Hash) && job["permissions"]["id-token"] == "write"
+    problems << "#{name} has attestations: write" if job["permissions"].is_a?(Hash) && job["permissions"]["attestations"] == "write"
+  end
+
+  # The preflight rehearses the mirror credentials from reviewed main in a
+  # checks run, and writes nothing
+  pf = jobs["mirror-preflight"] || {}
+  want_pf_if = "needs.mode.outputs.mode == #{q}checks#{q} && github.ref == #{q}refs/heads/main#{q}"
+  problems << "mirror-preflight if is not exactly #{want_pf_if}: #{pf["if"]}" unless pf["if"].to_s.strip == want_pf_if
+  problems << "mirror-preflight does not need mode" unless needs_of.("mirror-preflight").include?("mode")
+  problems << "mirror-preflight has no environment: release" unless env.(pf) == "release"
+  problems << "mirror-preflight does not run on ubuntu-24.04" unless pf["runs-on"] == "ubuntu-24.04"
+  problems << "mirror-preflight timeout is not 5" unless pf["timeout-minutes"] == 5
+  problems << "mirror-preflight sets permissions" if pf.key?("permissions")
+  pf_run = steps_of.("mirror-preflight").map { |s| s["run"].to_s }.join("\n")
+  problems << "mirror-preflight does not check immutable releases" unless pf_run.include?("repos/coproducthq/coproduct-ios-sdk/immutable-releases")
+  problems << "mirror-preflight does not check the rulesets" unless pf_run.include?("repos/coproducthq/coproduct-ios-sdk/rulesets")
+  problems << "mirror-preflight names a write method or a push" if pf_run =~ /-X\s*(POST|PUT|PATCH|DELETE)|--method|git push/
+  problems << "mirror-preflight checks out code" if steps_of.("mirror-preflight").any? { |s| s["uses"].to_s.start_with?("actions/checkout@") }
+
+  # Publish holds the release environment, runs only when the mode job says
+  # so, with no status function, and never waits on the preflight, which a
+  # release run skips
+  pub = jobs["publish"] || {}
+  # The release environment also admits main, where a dispatch can name any
+  # pushed commit as its ref, and that commit decides the mode. So every job
+  # that holds the environment to write, except the read-only preflight, also
+  # requires a tag the release App pushed, a condition only this reviewed file
+  # can set. Each if is exact, so a status function or a dropped guard fails
+  release_guard = "github.ref_type == #{q}tag#{q} && github.actor_id == #{q}345134390#{q}"
+  on_release = "#{release_guard} && needs.mode.outputs.mode == #{q}release#{q}"
+  want_ifs = {
+    "publish" => on_release,
+    "confirm" => on_release,
+    "finish-release" => on_release,
+    "release-docs" => on_release,
+    "mark-not-published" => "always() && #{release_guard} && needs.summary.outputs.action == #{q}mark-not-published#{q}",
+  }
+  want_ifs.each do |name, want|
+    got = (jobs[name] || {})["if"].to_s.strip
+    problems << "#{name} if is not exactly #{want}: #{got}" unless got == want
+  end
+  jobs.each do |name, job|
+    next if name == "mirror-preflight" || env.(job) != "release"
+    problems << "#{name} holds the release environment without the release tag guard" unless job["if"].to_s.include?(release_guard)
+  end
+  problems << "publish has no environment: release" unless env.(pub) == "release"
+  problems << "publish does not run on ubuntu-24.04" unless pub["runs-on"] == "ubuntu-24.04"
+  problems << "publish timeout is not 15" unless pub["timeout-minutes"] == 15
+  want_perms = { "contents" => "read", "id-token" => "write", "attestations" => "write" }
+  problems << "publish permissions are not exactly #{want_perms.inspect}: #{pub["permissions"].inspect}" unless pub["permissions"] == want_perms
+  %w[resolve mode build].each { |n| problems << "publish does not need #{n}" unless needs_of.("publish").include?(n) }
+  problems << "publish needs mirror-preflight, which a release run skips" if needs_of.("publish").include?("mirror-preflight")
+  pub_steps = steps_of.("publish")
+  pub_checkout = pub_steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") }
+  problems << "the publish checkout does not set persist-credentials: false" unless pub_checkout && (pub_checkout["with"] || {})["persist-credentials"] == false
+  unpack_at = pub_steps.index { |s| s["run"].to_s.include?("handoff.sh unpack") }
+  attest_at = pub_steps.index { |s| s["uses"].to_s.start_with?("actions/attest@") }
+  token_at = pub_steps.index { |s| s["uses"].to_s.start_with?("actions/create-github-app-token@") }
+  # A stage the publish would refuse is never attested, so a check-only run
+  # of publish-mirror.sh sits between the token and the attestation
+  check_at = pub_steps.index { |s| s["run"].to_s.include?("scripts/release/ios/publish-mirror.sh --check-only") }
+  mirror_at = pub_steps.index { |s| s["run"].to_s.include?("scripts/release/ios/publish-mirror.sh") && !s["run"].to_s.include?("--check-only") }
+  if check_at.nil?
+    problems << "publish does not run publish-mirror.sh --check-only before the attestation"
+  else
+    s = pub_steps[check_at]
+    e = s["env"] || {}
+    run = s["run"].to_s
+    problems << "the mirror check does not read the unpacked stage" unless run.include?(%q{publish-mirror.sh --check-only "$RUNNER_TEMP/release/stage" "$VERSION"})
+    problems << "the mirror check VERSION is not needs.mode.outputs.version" unless e["VERSION"] == "${{ needs.mode.outputs.version }}"
+    problems << "the mirror check SOURCE_COMMIT is not needs.resolve.outputs.sha" unless e["SOURCE_COMMIT"] == "${{ needs.resolve.outputs.sha }}"
+    problems << "the mirror check GH_TOKEN is not the token step output" unless token_at && pub_steps[token_at]["id"] && e["GH_TOKEN"] == "${{ steps.#{pub_steps[token_at]["id"]}.outputs.token }}"
+    problems << "the mirror check does not use shell: bash" unless s["shell"] == "bash"
+    problems << "the mirror check does not name the runbook" unless run.include?("iOS bad-version runbook in DEVELOPMENT.md")
+    problems << "the mirror check does not stop with an error on exit 2, 3, 4, or 5" unless run =~ /^\s*2\s*\|\s*3\s*\|\s*4\s*\|\s*5\)/ && run.include?("::error::")
+  end
+  if attest_at.nil?
+    problems << "publish does not attest the zip with actions/attest"
+  else
+    sp = (pub_steps[attest_at]["with"] || {})["subject-path"]
+    problems << "the attestation subject is not the unpacked zip: #{sp}" unless sp == "${{ runner.temp }}/release/stage/coproduct_ffi_uniffiFFI.xcframework.zip"
+    problems << "the attestation does not come after the unpack" unless unpack_at && unpack_at < attest_at
+    problems << "the attestation does not come right after the mirror check" unless check_at && attest_at == check_at + 1
+    problems << "the attestation does not come right before the mirror publish" unless mirror_at && mirror_at == attest_at + 1
+  end
+  problems << "the mirror token is not minted right before the mirror check" unless token_at && check_at && token_at == check_at - 1
+  problems << "the mirror token is not minted after the unpack" unless token_at && unpack_at && unpack_at < token_at
+  if mirror_at.nil?
+    problems << "publish does not run publish-mirror.sh"
+  else
+    s = pub_steps[mirror_at]
+    e = s["env"] || {}
+    run = s["run"].to_s
+    problems << "the mirror publish VERSION is not needs.mode.outputs.version" unless e["VERSION"] == "${{ needs.mode.outputs.version }}"
+    problems << "the mirror publish SOURCE_COMMIT is not needs.resolve.outputs.sha" unless e["SOURCE_COMMIT"] == "${{ needs.resolve.outputs.sha }}"
+    problems << "the mirror publish GH_TOKEN is not the token step output" unless token_at && pub_steps[token_at]["id"] && e["GH_TOKEN"] == "${{ steps.#{pub_steps[token_at]["id"]}.outputs.token }}"
+    problems << "the mirror publish does not use shell: bash" unless s["shell"] == "bash"
+    problems << "the mirror publish does not read the unpacked stage" unless run.include?(%q{publish-mirror.sh "$RUNNER_TEMP/release/stage" "$VERSION"})
+    problems << "the mirror publish does not stop retrying on exit 2, 3, 4, or 5" unless run =~ /^\s*2\s*\|\s*3\s*\|\s*4\s*\|\s*5\)/
+    problems << "the mirror publish does not try 3 times, 15 seconds apart" unless run.include?("seq 1 3") && run.include?("sleep 15")
+    problems << "the mirror publish does not name the runbook" unless run.include?("iOS bad-version runbook in DEVELOPMENT.md")
+    problems << "the mirror publish does not give already-published a notice" unless run.include?("::notice") && run.include?("already-published")
+    problems << "the mirror publish writes no job summary" unless run.include?("GITHUB_STEP_SUMMARY")
+  end
+  all_steps.each do |name, s|
+    next if name == "publish"
+    problems << "a step in #{name} runs publish-mirror.sh" if s.to_s.include?("publish-mirror.sh")
+  end
+
+  # The simulator jobs run the pinned Xcode, boot early and wait before use,
+  # and install Dart. Only the build installs Rust
+  xcode = "sudo xcode-select -s /Applications/Xcode_26.5.app"
+  dart_pin = "dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d"
+  start_boot = %q{scripts/release/ios/boot-sim.sh --no-wait com.apple.CoreSimulator.SimRuntime.iOS-26-5 "iPhone 17"}
+  %w[build confirm].each do |name|
+    job = jobs[name] || {}
+    st = steps_of.(name)
+    problems << "#{name} does not run on macos-26" unless job["runs-on"] == "macos-26"
+    problems << "#{name} has no if naming needs.mode.outputs.mode" if name == "confirm" && !job["if"].to_s.include?("needs.mode.outputs.mode")
+    x = st.index { |s| s["run"].to_s.strip == xcode }
+    problems << "#{name} does not select Xcode 26.5" if x.nil?
+    problems << "#{name} does not install Dart with the pinned setup-dart" unless st.any? { |s| s["uses"].to_s.start_with?(dart_pin) }
+    rust = st.any? { |s| s["run"].to_s.include?("rustup toolchain install") }
+    problems << "build does not install Rust from rust-toolchain.toml" if name == "build" && !rust
+    problems << "confirm installs Rust" if name == "confirm" && rust
+    b = st.index { |s| s["run"].to_s.include?(start_boot) }
+    problems << "#{name} does not start the simulator boot with boot-sim.sh --no-wait" if b.nil?
+    problems << "#{name} starts the boot before it selects Xcode" if b && x && b < x
+    sim = st.find { |s| s["id"] == "sim" }
+    if sim.nil?
+      problems << "#{name} has no step with id: sim that waits for the simulator"
+    else
+      problems << "the #{name} sim step does not wait with boot-sim.sh" unless sim["run"].to_s.include?(start_boot.sub("--no-wait ", ""))
+      problems << "the #{name} sim step has no timeout-minutes" unless sim["timeout-minutes"].to_s =~ /\A\d+\z/
+    end
+    main = st.find { |s| s["run"].to_s.include?(name == "build" ? "scripts/release/ios/release.sh" : "scripts/release/ios/confirm.sh") }
+    if main.nil?
+      problems << "#{name} does not run its release script"
+    else
+      e = main["env"] || {}
+      problems << "the #{name} script does not take the UDID from the sim step" unless e["COPRODUCT_IOS_SIM_UDID"] == "${{ steps.sim.outputs.udid }}"
+      problems << "the #{name} script does not set COPRODUCT_IOS_LAUNCH_TIMEOUT: 180" unless e["COPRODUCT_IOS_LAUNCH_TIMEOUT"].to_s == "180"
+      problems << "the #{name} sim step does not come before its script" unless sim && st.index(sim) < st.index(main)
+      logs = st.find do |s|
+        s["uses"].to_s.start_with?("actions/upload-artifact@") && s["if"].to_s.strip == "failure()" &&
+          (s["with"] || {})["path"] == e["COPRODUCT_IOS_LOG_DIR"] && (s["with"] || {})["retention-days"] == 14
+      end
+      problems << "#{name} has no COPRODUCT_IOS_LOG_DIR under ${{ runner.temp }}" unless e["COPRODUCT_IOS_LOG_DIR"].to_s.start_with?("${{ runner.temp }}/")
+      problems << "#{name} does not upload COPRODUCT_IOS_LOG_DIR for 14 days when it fails" if logs.nil?
+    end
+  end
+  rel = steps_of.("build").find { |s| s["run"].to_s.include?("scripts/release/ios/release.sh") }
+  if rel
+    e = rel["env"] || {}
+    problems << "release.sh does not get the mode and version" unless e["MODE"] == "${{ needs.mode.outputs.mode }}" && e["VERSION"] == "${{ needs.mode.outputs.version }}"
+    problems << "release.sh does not set COPRODUCT_IOS_VERSION in release mode" unless rel["run"].to_s.include?(%q{export COPRODUCT_IOS_VERSION="$VERSION"})
+    problems << "build does not need mode" unless needs_of.("build").include?("mode")
+  end
+  cf = steps_of.("confirm").find { |s| s["run"].to_s.include?("scripts/release/ios/confirm.sh") }
+  problems << "confirm.sh does not get the mode version" unless cf && (cf["env"] || {})["VERSION"] == "${{ needs.mode.outputs.version }}" && cf["run"].to_s.include?(%q{confirm.sh "$VERSION"})
+  problems << "confirm does not install Node" unless steps_of.("confirm").any? { |s| s["uses"].to_s.start_with?("actions/setup-node@") }
+  problems << "confirm does not need publish" unless needs_of.("confirm").include?("publish")
+
+  # The build uploads the one tar it packed, unarchived and named only by its
+  # file, so a download by that name gets exactly that file
+  pack = steps_of.("build").find { |s| s["run"].to_s.include?("handoff.sh pack") }
+  if pack.nil?
+    problems << "build runs no handoff.sh pack"
+  else
+    out = ((jobs["build"] || {})["outputs"] || {})["sha256"].to_s
+    problems << "build output sha256 does not come from the handoff.sh pack step" unless pack["id"] && out == "${{ steps.#{pack["id"]}.outputs.sha256 }}"
+    problems << "the pack does not read the release stage into ios-stage.tar" unless pack["run"].to_s.include?(%q{scripts/release/ios/handoff.sh pack "$RUNNER_TEMP/ios-release/stage" "$RUNNER_TEMP/ios-stage.tar"})
+  end
+  uploads = all_steps.select { |_, s| s["uses"].to_s.start_with?("actions/upload-artifact@") }
+  tar_uploads = uploads.select { |_, s| s.to_s.include?("ios-stage.tar") }
+  if tar_uploads.length != 1
+    problems << "#{tar_uploads.length} steps upload ios-stage.tar, not exactly one"
+  else
+    name, s = tar_uploads.first
+    w = s["with"] || {}
+    problems << "the tar is uploaded from #{name}, not build" unless name == "build"
+    problems << "the tar upload path is not exactly ${{ runner.temp }}/ios-stage.tar: #{w["path"]}" unless w["path"] == "${{ runner.temp }}/ios-stage.tar"
+    problems << "the tar upload does not set archive: false" unless w["archive"] == false
+    problems << "the tar upload sets name:, which archive: false ignores" if w.key?("name")
+    problems << "the tar upload does not fail when the file is missing" unless w["if-no-files-found"] == "error"
+    problems << "the tar upload runs under an if" if s.key?("if")
+  end
+  downloads = all_steps.select { |_, s| s["uses"].to_s.start_with?("actions/download-artifact@") }
+  problems << "the jobs that download are not exactly publish: #{downloads.map(&:first).inspect}" unless downloads.map(&:first) == ["publish"]
+  downloads.each do |name, s|
+    w = s["with"] || {}
+    problems << "a download in #{name} does not request exactly name: ios-stage.tar" unless w["name"] == "ios-stage.tar" && !w.key?("pattern")
+    problems << "a download in #{name} does not go to ${{ runner.temp }}/handoff" unless w["path"] == "${{ runner.temp }}/handoff"
+  end
+  want_unpack = %q{scripts/release/ios/handoff.sh unpack "$RUNNER_TEMP/handoff/ios-stage.tar" "$STAGE_SHA256" "$RUNNER_TEMP/release"}
+  unpacks = all_steps.select { |_, s| s["run"].to_s.include?("handoff.sh unpack") }
+  problems << "the jobs that unpack are not exactly publish: #{unpacks.map(&:first).inspect}" unless unpacks.map(&:first) == ["publish"]
+  unpacks.each do |name, s|
+    problems << "the unpack in #{name} is not exactly #{want_unpack}" unless s["run"].to_s.lines.map(&:strip).include?(want_unpack)
+    problems << "the unpack in #{name} does not read STAGE_SHA256 from the build output" unless (s["env"] || {})["STAGE_SHA256"] == "${{ needs.build.outputs.sha256 }}"
+  end
+  all_steps.each do |name, s|
+    problems << "#{name} extracts a tar outside handoff.sh" if s["run"].to_s =~ /\btar\s+-?x/
+  end
+
+  # No cache can carry a binary from one run into another, and every action is
+  # pinned to a commit, the same one the other release workflows pin
+  all_steps.each do |name, s|
+    u = s["uses"].to_s
+    next if u.empty?
+    problems << "#{name} uses a cache: #{u}" if u.start_with?("actions/cache") || u.start_with?("Swatinem/rust-cache")
+    problems << "#{name} uses an action not pinned to a 40-character SHA: #{u}" unless u =~ /\A[\w.-]+\/[\w.\/-]+@[0-9a-f]{40}\z/
+  end
+  others = %w[.github/workflows/publish.yml .github/workflows/publish-flutter.yml].flat_map { |f| File.read(f).scan(/uses:\s*([\w.\/-]+)@([0-9a-f]{40})/) }.to_h
+  all_steps.each do |name, s|
+    action, sha = s["uses"].to_s.split("@", 2)
+    next unless action && others.key?(action)
+    problems << "#{name} pins #{action} to #{sha}, not #{others[action]} as the other release workflows do" unless sha == others[action]
+  end
+  uses_lines = raw.lines.map(&:strip).select { |l| l =~ /\A(- )?uses:/ }
+  uses_lines.each { |l| problems << "a uses line has no version comment: #{l}" unless l =~ /@[0-9a-f]{40} # v\d/ }
+
+  mv = "${{ needs.mode.outputs.version }}"
+  fr = steps_of.("finish-release").find { |s| s["run"].to_s.include?("gh release edit") }
+  if fr.nil?
+    problems << "finish-release runs no gh release edit"
+  else
+    problems << "finish-release does not set --draft=false --title \"ios: v$VERSION\"" unless fr["run"].to_s.include?("--draft=false --title \"ios: v$VERSION\"")
+    problems << "finish-release VERSION is not the mode version" unless (fr["env"] || {})["VERSION"] == mv
+  end
+  problems << "finish-release does not need confirm" unless needs_of.("finish-release").include?("confirm")
+  mnp = steps_of.("mark-not-published").find { |s| s["run"].to_s.include?("gh release edit") }
+  problems << "mark-not-published does not set the not-published title" unless mnp && mnp["run"].to_s.include?("--title \"ios: v$VERSION (not published)\"")
+  problems << "mark-not-published does not need summary" unless needs_of.("mark-not-published") == ["summary"]
+  docs = steps_of.("release-docs").find { |s| s["run"].to_s.include?("sdk-docs-release.yml/dispatches") }
+  if docs.nil?
+    problems << "release-docs dispatches no sdk-docs-release.yml"
+  else
+    run = docs["run"].to_s
+    problems << "release-docs does not pass sdk=ios" unless run.include?("-f \x27inputs[sdk]=ios\x27")
+    problems << "release-docs does not pass the version" unless run.include?("-f \"inputs[version]=$VERSION\"")
+    problems << "release-docs VERSION is not the mode version" unless (docs["env"] || {})["VERSION"] == mv
+    problems << "release-docs does not watch the run" unless run.include?("gh run watch")
+  end
+  problems << "release-docs does not need finish-release" unless needs_of.("release-docs").include?("finish-release")
+  %w[finish-release release-docs mark-not-published].each do |name|
+    problems << "#{name} has no environment: release" unless jobs[name] && env.(jobs[name]) == "release"
+  end
+  %w[publish confirm finish-release release-docs].each do |name|
+    problems << "#{name} has no if naming needs.mode.outputs.mode" unless jobs[name] && jobs[name]["if"].to_s.include?("needs.mode.outputs.mode")
+  end
+
+  # The summary decides the result of the run, so a job left out of its needs
+  # could fail without failing the run
+  summary = jobs["summary"] || {}
+  problems << "summary declares an environment" if summary.key?("environment")
+  problems << "summary if is not always()" unless summary["if"].to_s.strip == "always()"
+  problems << "summary does not run checks-result.sh" unless steps_of.("summary").any? { |s| s["run"].to_s.include?("scripts/release/checks-result.sh") }
+  fin = steps_of.("summary").find { |s| s["run"].to_s.include?("scripts/release/ios/finalize.mjs") }
+  if fin.nil?
+    problems << "summary does not run the iOS finalize.mjs"
+  else
+    e = fin["env"] || {}
+    want = { "MODE" => "${{ needs.mode.outputs.mode }}", "NEEDS" => "${{ toJSON(needs) }}", "VERSION" => mv, "GH_TOKEN" => "${{ github.token }}" }
+    problems << "the finalize env is not exactly #{want.inspect}: #{e.inspect}" unless e == want
+    problems << "the finalize step has no id: finalize" unless fin["id"] == "finalize"
+  end
+  problems << "summary output action is not the finalize output" unless summary.dig("outputs", "action") == "${{ steps.finalize.outputs.action }}"
+  (jobs.keys - %w[summary mark-not-published] - needs_of.("summary")).each { |name| problems << "summary does not need #{name}" }
+  (needs_of.("summary") - jobs.keys).each { |name| problems << "summary needs #{name}, which does not exist" }
+
+  # Every step that pipes runs under bash, whose pipefail lets a failure
+  # anywhere in the pipe fail the step
+  all_steps.each do |name, s|
+    run = s["run"].to_s
+    next unless run.gsub("||", "") =~ /\|/
+    problems << "a step in #{name} pipes without shell: bash: #{label.(s)}" unless s["shell"] == "bash"
+  end
+  # Expressions reach a shell only through env, never spliced into the script
+  all_steps.each do |name, s|
+    problems << "a run script in #{name} contains ${{ }}: #{label.(s)}" if s["run"].to_s.include?("${{")
+  end
+  puts problems
+' "$iwf" 2>&1); then
+  echo "FAIL $iwf: could not parse: $ios"; fails=$((fails + 1))
+elif [ -z "$ios" ]; then
+  echo "ok   $iwf: publishes only on the mode decision, from the one gated tar, with the only mirror token that can write"
+else
+  while IFS= read -r line; do echo "FAIL $iwf: $line"; done <<< "$ios"
+  fails=$((fails + 1))
+fi
+
 # Only these secrets exist for the release workflows, so any other name reads
 # as empty and fails at run time instead of here
 allowed=' RELEASE_APP_CLIENT_ID RELEASE_APP_KEY DISPATCH_APP_CLIENT_ID DISPATCH_APP_KEY SDK_CORE_TRIGGER_APP_CLIENT_ID SDK_CORE_TRIGGER_APP_KEY GITHUB_TOKEN '
-for f in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml; do
+for f in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml; do
   if [ ! -f "$f" ]; then
     echo "FAIL $f: does not exist"; fails=$((fails + 1)); continue
   fi
@@ -555,6 +929,7 @@ if ! rpout=$(ruby -ryaml -e '
   packages = [
     { "path" => "sdks/react-native/coproduct", "workflow" => "publish.yml", "prefix" => "react-native-v" },
     { "path" => "sdks/flutter/coproduct", "workflow" => "publish-flutter.yml", "prefix" => "flutter-v" },
+    { "path" => "sdks/ios", "workflow" => "publish-ios.yml", "prefix" => "ios-v" },
   ]
   packages.each do |pkg|
     path, workflow, prefix = pkg.values_at("path", "workflow", "prefix")
@@ -614,11 +989,16 @@ if ! rpout=$(ruby -ryaml -e '
   rn = steps.index { |s| s["run"].to_s.include?("actions/workflows/publish.yml/dispatches") }
   fl_token = steps.index { |s| s["id"] == "flutter-dispatch-token" }
   problems << "the Flutter dispatch token step does not come right after the React Native dispatch" unless rn && fl_token == rn + 1
+  # The iOS pair follows the Flutter pair, so neither earlier pair moves
+  fl = steps.index { |s| s["run"].to_s.include?("actions/workflows/publish-flutter.yml/dispatches") }
+  ios_token = steps.index { |s| s["id"] == "ios-dispatch-token" }
+  problems << "the iOS dispatch token step does not come right after the Flutter dispatch" unless fl && ios_token == fl + 1
   # A manual run whose tag has neither prefix starts nothing, so it must fail
   # rather than end green
-  want_refuse = "github.event_name == #{q}workflow_dispatch#{q} && !startsWith(inputs.tag, #{q}react-native-v#{q}) && !startsWith(inputs.tag, #{q}flutter-v#{q})"
+  want_refuse = "github.event_name == #{q}workflow_dispatch#{q} && !startsWith(inputs.tag, #{q}react-native-v#{q}) && !startsWith(inputs.tag, #{q}flutter-v#{q}) && !startsWith(inputs.tag, #{q}ios-v#{q})"
   refuse = steps.find { |s| s["if"].to_s.strip == want_refuse }
-  problems << "no step fails a manual run whose tag has neither prefix" unless refuse && refuse["run"].to_s =~ /^\s*exit 1\s*$/
+  problems << "no step fails a manual run whose tag has no known prefix" unless refuse && refuse["run"].to_s =~ /^\s*exit 1\s*$/
+  problems << "the refuse step does not name ios-v1.2.3" unless refuse && refuse["run"].to_s.include?("ios-v1.2.3")
   # Expressions reach a shell only through env, never spliced into the script
   steps.each do |s|
     problems << "a run script contains ${{ }}: #{s["name"] || s["id"] || s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
@@ -630,6 +1010,161 @@ elif [ -z "$rpout" ]; then
   echo "ok   $rp: release-please is pinned and dispatches each publish workflow on its tag ref"
 else
   while IFS= read -r line; do echo "FAIL $rp: $line"; done <<< "$rpout"
+  fails=$((fails + 1))
+fi
+
+# The iOS PR jobs run on macOS runners, so each has a time limit. Most other
+# PR jobs have none, so pr-checks.yml stays out of the loop at the top
+pc=.github/workflows/pr-checks.yml
+if ! pcout=$(ruby -ryaml -e '
+  wf = YAML.load_file(ARGV[0])
+  q = "\x27"
+  jobs = wf["jobs"] || {}
+  problems = []
+  steps_of = ->(name) { (jobs[name] || {})["steps"] || [] }
+  %w[ios ios-release-archive].each do |name|
+    job = jobs[name]
+    if job.nil?
+      problems << "there is no #{name} job"
+      next
+    end
+    problems << "#{name} has no timeout-minutes" unless job["timeout-minutes"].is_a?(Integer)
+    problems << "#{name} does not run on macos-26" unless job["runs-on"] == "macos-26"
+    problems << "#{name} is not in all.needs" unless Array((jobs["all"] || {})["needs"]).include?(name)
+    problems << "#{name} does not need select" unless Array(job["needs"]).include?("select")
+    steps_of.(name).each do |s|
+      u = s["uses"].to_s
+      problems << "#{name} uses an action not pinned to a full SHA: #{u}" unless u.empty? || u =~ /@[0-9a-f]{40}\z/
+      problems << "a #{name} run script contains ${{ }}: #{s["name"] || s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
+    end
+  end
+  # The archive job covers the iOS release PR, so the ios job skips it
+  want_ios_if = "needs.select.outputs.ios == #{q}true#{q} && github.head_ref != #{q}release-please--branches--main--components--ios#{q}"
+  problems << "ios if is not exactly #{want_ios_if}: #{(jobs["ios"] || {})["if"]}" unless (jobs["ios"] || {})["if"].to_s.strip == want_ios_if
+
+  # The selection patterns are read out of the pick script and run against
+  # sample paths, so a pattern that drifts fails here by behavior
+  pick_steps = steps_of.("select")
+  pick = pick_steps.find { |s| s["id"] == "pick" } || {}
+  pick_run = pick["run"].to_s
+  problems << "select does not output ios_sdk from the pick step" unless ((jobs["select"] || {})["outputs"] || {})["ios_sdk"] == "${{ steps.pick.outputs.ios_sdk }}"
+  problems << "the pick step does not write ios_sdk" unless pick_run.include?(%q{echo "ios_sdk=$ios_sdk"})
+  pattern_of = ->(marker) do
+    line = pick_run.lines.find { |l| l.include?(marker) }
+    line && line[/grep -qE \x27([^\x27]+)\x27/, 1]
+  end
+  sdk_re = pattern_of.("then ios_sdk=true")
+  want_sdk_re = %q{^(sdks/ios/(Sources|Tests)/|sdks/ios/Package\.swift$|core/|ffi/coproduct-ffi-uniffi/|Cargo\.(lock|toml)$|rust-toolchain\.toml$|scripts/package/ios-build-xcframework\.sh$)}
+  problems << "the ios_sdk pattern is not exactly #{want_sdk_re}: #{sdk_re}" unless sdk_re == want_sdk_re
+  pipe_re = pattern_of.("then ios_pipeline=true")
+  pipe_line = pick_run.lines.find { |l| l.include?("then ios_pipeline=true") }.to_s
+  filter_line = pick_run.lines.find { |l| l =~ /^\s*pipeline_changed=/ }.to_s
+  filter_re = filter_line[/grep -vE \x27([^\x27]+)\x27/, 1]
+  if pipe_re.nil? || filter_re.nil?
+    problems << "the ios_pipeline pattern or its test and docs filter is missing"
+  else
+    problems << "ios_pipeline is not read from the filtered list" unless pipe_line.include?(%q{"$pipeline_changed"})
+    picks = ->(path) { path !~ Regexp.new(filter_re) && path =~ Regexp.new(pipe_re) ? true : false }
+    {
+      "scripts/release/ios/gates.sh" => true,
+      "scripts/package/ios-release-xcframework.sh" => true,
+      "scripts/package/ios-spm-fixture.sh" => true,
+      "consumer-tests/ios/CoproductConsumerIOS/x.swift" => true,
+      "sdks/ios/Package.swift" => true,
+      "sdks/ios/Framework/Info.plist" => true,
+      "scripts/package/ios-build-xcframework.sh" => false,
+      "scripts/acceptance/fixture.dart" => false,
+      ".github/workflows/publish-ios.yml" => false,
+      "scripts/release/ios/gates.test.sh" => false,
+      "scripts/release/ios/manifest.test.mjs" => false,
+      "scripts/release/ios/README.md" => false,
+      "sdks/ios/Framework/README.md" => false,
+    }.each do |path, want|
+      problems << "ios_pipeline #{want ? "does not pick" : "picks"} #{path}" unless picks.(path) == want
+    end
+  end
+
+  # Only the SDK steps wait on ios_sdk, so a script or manifest change skips
+  # the Rust build and the simulator
+  sdk_if = "needs.select.outputs.ios_sdk == #{q}true#{q}"
+  ios_all = steps_of.("ios")
+  {
+    "rustup toolchain install" => ->(s) { s["run"].to_s.include?("rustup toolchain install") },
+    "the rust cache" => ->(s) { s["uses"].to_s.start_with?("Swatinem/rust-cache@") },
+    "the xcframework build" => ->(s) { s["run"].to_s.include?("scripts/package/ios-build-xcframework.sh") },
+    "the simulator boot" => ->(s) { s["run"].to_s.include?("boot-sim.sh --no-wait") },
+    "the simulator wait" => ->(s) { s["id"] == "sim" },
+    "xcodebuild test" => ->(s) { s["run"].to_s.include?("xcodebuild test") },
+  }.each do |label, match|
+    st = ios_all.find(&match)
+    problems << "the ios job has no step for #{label}" if st.nil?
+    problems << "the ios step for #{label} is not gated on exactly #{sdk_if}: #{st && st["if"]}" if st && st["if"].to_s.strip != sdk_if
+  end
+  tests = ios_all.find { |s| s["run"].to_s.include?("release script tests") || s["name"].to_s.include?("release script tests") }
+  priv = ios_all.find { |s| s["run"].to_s.include?("scripts/release/ios/privacy-check.sh") }
+  problems << "the ios privacy check is gated on ios_sdk" if priv.nil? || priv["if"].to_s.include?("ios_sdk")
+  if tests.nil?
+    problems << "the ios job does not run the macOS-only release script tests"
+  else
+    problems << "the ios script tests are gated on ios_sdk" if tests["if"].to_s.include?("ios_sdk")
+    trun = tests["run"].to_s
+    want_loop = "for t in confirm stage-mirror privacy-check; do"
+    problems << "the ios script tests do not loop over exactly confirm, stage-mirror, and privacy-check" unless trun.include?(want_loop) && trun.include?(%q{scripts/release/ios/$t.test.sh})
+    problems << "the ios script tests run a test test-all.sh already runs" if trun =~ /handoff|publish-mirror|\*\.test\.sh/
+  end
+  # The unit tests run on the simulator the wait step booted, named by UDID
+  ios_steps = steps_of.("ios")
+  sim = ios_steps.find { |s| s["id"] == "sim" }
+  if sim.nil? || !sim["run"].to_s.include?("scripts/release/ios/boot-sim.sh")
+    problems << "the ios job has no sim step that waits on boot-sim.sh"
+  elsif !sim["run"].to_s.include?(%q(echo "udid=$udid" >> "$GITHUB_OUTPUT"))
+    problems << "the ios sim step does not write the udid output"
+  end
+  unit = ios_steps.find { |s| s["run"].to_s.include?("xcodebuild test") }
+  if unit.nil?
+    problems << "the ios job does not run xcodebuild test"
+  else
+    problems << "the ios unit tests do not take UDID from the sim step" unless (unit["env"] || {})["UDID"] == "${{ steps.sim.outputs.udid }}"
+    problems << "the ios unit tests do not target the simulator by id" unless unit["run"].to_s.include?(%q(-destination "platform=iOS Simulator,id=$UDID"))
+  end
+  # The release archive is the publish build, which uses no cache
+  archive = steps_of.("ios-release-archive")
+  problems << "ios-release-archive uses a cache" if archive.any? { |s| s["uses"].to_s =~ %r{\A(actions/cache|Swatinem/rust-cache)@} }
+  rel = archive.find { |s| s["run"].to_s.include?("scripts/release/ios/release.sh") }
+  if rel.nil?
+    problems << "ios-release-archive does not run scripts/release/ios/release.sh"
+  else
+    problems << "ios-release-archive does not take the UDID from the sim step" unless (rel["env"] || {})["COPRODUCT_IOS_SIM_UDID"] == "${{ steps.sim.outputs.udid }}"
+  end
+  arch_if = (jobs["ios-release-archive"] || {})["if"].to_s
+  problems << "ios-release-archive does not run on the iOS release PR" unless arch_if.include?("github.head_ref == #{q}release-please--branches--main--components--ios#{q}")
+  problems << "ios-release-archive does not run on pipeline changes" unless arch_if.include?("needs.select.outputs.ios_pipeline == #{q}true#{q}")
+  problems << "ios-release-archive runs for forks" unless arch_if.include?("github.event.pull_request.head.repo.full_name == github.repository")
+  # The isolation check reads the head branch only through env
+  iso = steps_of.("identity").find { |s| s["run"].to_s.include?("scripts/release/sdk-isolation-check.sh") }
+  if iso.nil?
+    problems << "the identity job does not run sdk-isolation-check.sh"
+  else
+    problems << "the isolation check does not get HEAD_REF from github.head_ref" unless (iso["env"] || {})["HEAD_REF"] == "${{ github.head_ref }}"
+    problems << "the isolation check run script contains ${{ }}" if iso["run"].to_s.include?("${{")
+  end
+  # An edit must not restart the full suite, so the checks that read the
+  # title live in pr-title.yml
+  types = ((wf["on"] || wf[true] || {})["pull_request"] || {})["types"]
+  problems << "pull_request types are not opened, synchronize, and reopened: #{types.inspect}" unless types == %w[opened synchronize reopened]
+  %w[title core].each { |name| problems << "the #{name} job belongs in pr-title.yml" if jobs.key?(name) }
+  # A needs entry naming a missing job makes GitHub reject the whole workflow
+  all_needs = Array((jobs["all"] || {})["needs"])
+  all_needs.each { |name| problems << "all needs #{name}, which is not a job" unless jobs.key?(name) }
+  # A job missing from all.needs could fail without blocking the merge
+  (jobs.keys - %w[all] - all_needs).each { |name| problems << "all does not need #{name}" }
+  puts problems
+' "$pc" 2>&1); then
+  echo "FAIL $pc: could not parse: $pcout"; fails=$((fails + 1))
+elif [ -z "$pcout" ]; then
+  echo "ok   $pc: ignores edits, the iOS jobs are timed and pinned, and every check is wired in"
+else
+  while IFS= read -r line; do echo "FAIL $pc: $line"; done <<< "$pcout"
   fails=$((fails + 1))
 fi
 
@@ -826,6 +1361,64 @@ elif [ -z "$ctout" ]; then
   echo "ok   $cf: runs no PR code, scopes the App token to the push, and comments only after a push"
 else
   while IFS= read -r line; do echo "FAIL $cf: $line"; done <<< "$ctout"
+  fails=$((fails + 1))
+fi
+
+# An edit runs only the title checks. GitHub counts a skipped job or step as
+# passed, so both checks run on every event with no condition anywhere
+pt=.github/workflows/pr-title.yml
+if [ ! -f "$pt" ]; then
+  echo "FAIL $pt: does not exist"; fails=$((fails + 1))
+elif ! ptout=$(ruby -ryaml -e '
+  wf = YAML.load_file(ARGV[0])
+  problems = []
+  # Psych reads a bare on: key as true
+  want_keys = [true, "jobs", "name", "permissions"]
+  problems << "the workflow keys are not exactly name, on, permissions, and jobs: #{wf.keys.inspect}" unless wf.keys.sort_by(&:to_s) == want_keys.sort_by(&:to_s)
+  want_on = { "pull_request" => { "types" => %w[opened synchronize reopened edited] } }
+  problems << "on is not exactly #{want_on.inspect}: #{wf[true].inspect}" unless wf[true] == want_on
+  problems << "name is not PR title checks: #{wf["name"].inspect}" unless wf["name"] == "PR title checks"
+  problems << "permissions are not exactly contents: read: #{wf["permissions"].inspect}" unless wf["permissions"] == { "contents" => "read" }
+  jobs = wf["jobs"] || {}
+  problems << "the jobs are not exactly core and title: #{jobs.keys.sort.inspect}" unless jobs.keys.sort == %w[core title]
+  problems << "the title job is not named PR title" unless (jobs["title"] || {})["name"] == "PR title"
+  problems << "the core job is not named Shared core release" unless (jobs["core"] || {})["name"] == "Shared core release"
+  # Exact keys at every level rule out an if, needs, continue-on-error, a
+  # timeout, a shell or working-directory override, extra env, and an extra
+  # step that could rewrite the script before it runs
+  jobs.each do |name, job|
+    problems << "#{name} keys are not exactly name, runs-on, and steps: #{job.keys.inspect}" unless job.keys.sort == %w[name runs-on steps]
+    steps = job["steps"] || []
+    unless steps.length == 2
+      problems << "#{name} does not have exactly a checkout step and a check step: #{steps.length} steps"
+      next
+    end
+    checkout, check = steps
+    problems << "the #{name} checkout step keys are not uses and an optional with: #{checkout.keys.inspect}" unless (checkout.keys - %w[with]) == ["uses"]
+    problems << "#{name} checks out with an action other than actions/checkout pinned to a full SHA: #{checkout["uses"]}" unless checkout["uses"].to_s =~ %r{\Aactions/checkout@[0-9a-f]{40}\z}
+    problems << "the #{name} check step keys are not exactly env and run: #{check.keys.inspect}" unless check.keys.sort == %w[env run]
+    problems << "the #{name} check step env is not exactly TITLE: #{(check["env"] || {}).keys.inspect}" unless (check["env"] || {}).keys == ["TITLE"]
+    problems << "a #{name} run script contains ${{ }}: #{check["run"].to_s.lines.first}" if check["run"].to_s.include?("${{")
+  end
+  # The title reaches the scripts only through env, because a fork can set it.
+  # Each run script must match exactly, so a suffix like || true cannot turn
+  # a failing check green
+  title_env = "${{ github.event.pull_request.title }}"
+  want_runs = {
+    "title" => %q{scripts/release/ci-report.sh "PR title" -- scripts/release/pr-title.sh "$TITLE"},
+    "core" => %Q{base=$(scripts/release/pr-base.sh)\nscripts/release/ci-report.sh "Shared core release" -- scripts/release/core-changed.sh --check "$base" "$TITLE"},
+  }
+  want_runs.each do |name, cmd|
+    found = ((jobs[name] || {})["steps"] || []).any? { |s| (s["env"] || {})["TITLE"] == title_env && s["run"].to_s.strip == cmd }
+    problems << "no #{name} step runs exactly #{cmd.lines.last.strip} with TITLE from the PR title" unless found
+  end
+  puts problems
+' "$pt" 2>&1); then
+  echo "FAIL $pt: could not parse: $ptout"; fails=$((fails + 1))
+elif [ -z "$ptout" ]; then
+  echo "ok   $pt: edits run only the title checks, which never skip"
+else
+  while IFS= read -r line; do echo "FAIL $pt: $line"; done <<< "$ptout"
   fails=$((fails + 1))
 fi
 

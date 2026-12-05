@@ -1,11 +1,3 @@
-jest.mock('react-native-fs', () => ({
-  CachesDirectoryPath: '/mock-caches',
-  DocumentDirectoryPath: '/mock-documents',
-  exists: jest.fn().mockResolvedValue(false),
-  readFile: jest.fn(),
-  writeFile: jest.fn().mockResolvedValue(undefined),
-}));
-
 jest.mock('react-native-device-info', () => ({
   getSystemVersion: jest.fn(() => '17.0'),
   getVersion: jest.fn(() => '1.0.0'),
@@ -29,7 +21,9 @@ jest.mock('react-native-keychain', () => ({
 jest.mock('react-native-permissions', () => ({
   PERMISSIONS: {
     IOS: { LOCATION_WHEN_IN_USE: 'ios.permission.LOCATION_WHEN_IN_USE' },
-    ANDROID: { ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION' },
+    ANDROID: {
+      ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION',
+    },
   },
   RESULTS: {
     UNAVAILABLE: 'unavailable',
@@ -47,6 +41,16 @@ jest.mock('../NativeCoproduct', () => ({
   default: {
     installRustCrate: jest.fn(() => true),
     cleanupRustCrate: jest.fn(() => true),
+  },
+}));
+
+jest.mock('../NativeCoproductStorage', () => ({
+  __esModule: true,
+  default: {
+    cachesDirectoryPath: jest.fn(() => '/mock-caches'),
+    readDocumentFile: jest.fn(() => null),
+    writeDocumentFile: jest.fn(() => true),
+    trackingAuthorization: jest.fn(() => 'allowed'),
   },
 }));
 
@@ -74,6 +78,7 @@ var mockNativeClient = {
   state: jest.fn().mockReturnValue(ProviderState.Ready),
   setAutoPopulatedAttributes: jest.fn().mockResolvedValue(undefined),
   pollNow: jest.fn().mockResolvedValue(PollOutcome.Updated.new()),
+  effectivePollIntervalSecs: jest.fn((configured: bigint) => configured),
   shutdown: jest.fn().mockResolvedValue(undefined),
   addHandler: jest.fn(() => ({ cancel: jest.fn() })),
 };
@@ -144,6 +149,40 @@ describe('Coproduct.initialize', () => {
 
     expect(client.anonymousId).toBe('anon-from-core');
     expect(values.get('coproduct.anonymous_id')).toBe('anon-from-core');
+  });
+
+  it('turns analytics on by default and relays an explicit opt-out', async () => {
+    await Coproduct.initialize('cpk_mob_test');
+    expect((nativeInitialize as jest.Mock).mock.calls.at(-1)[3]).toMatchObject({
+      analyticsEnabled: true,
+    });
+
+    await Coproduct.shutdown();
+    await Coproduct.initialize('cpk_mob_test', { analyticsEnabled: false });
+    expect((nativeInitialize as jest.Mock).mock.calls.at(-1)[3]).toMatchObject({
+      analyticsEnabled: false,
+    });
+  });
+
+  it('starts analytics off when the user refused tracking', async () => {
+    const storage = jest.requireMock('../NativeCoproductStorage').default;
+    storage.trackingAuthorization.mockReturnValue('refused');
+    try {
+      await Coproduct.initialize('cpk_mob_test');
+      expect(
+        (nativeInitialize as jest.Mock).mock.calls.at(-1)[3]
+      ).toMatchObject({ analyticsEnabled: false });
+
+      await Coproduct.shutdown();
+      await Coproduct.initialize('cpk_mob_test', {
+        respectsTrackingAuthorization: false,
+      });
+      expect(
+        (nativeInitialize as jest.Mock).mock.calls.at(-1)[3]
+      ).toMatchObject({ analyticsEnabled: true });
+    } finally {
+      storage.trackingAuthorization.mockReturnValue('allowed');
+    }
   });
 
   it('publishes static device and session attributes before resolving', async () => {

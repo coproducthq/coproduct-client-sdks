@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod bucketing;
 pub mod cache;
 pub mod client;

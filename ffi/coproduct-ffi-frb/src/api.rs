@@ -349,6 +349,7 @@ pub struct FfiConfig {
     pub poll_interval_us: i64,
     pub startup_timeout_us: i64,
     pub endpoint: Option<String>,
+    pub analytics_enabled: bool,
 }
 
 impl FfiConfig {
@@ -363,8 +364,174 @@ impl FfiConfig {
             )),
             anonymous_id: None,
             endpoint: self.endpoint,
+            analytics_enabled: self.analytics_enabled,
         }
     }
+}
+
+// A paywall presentation as the host carries it between the impression and the
+// events that follow. Versions cross as i32 and durations as u32 so Dart sees
+// plain ints
+#[derive(Debug, Clone)]
+pub struct PaywallPresentation {
+    pub presentation_id: String,
+    pub paywall_id: String,
+    pub paywall_version: i32,
+    pub placement_flag: Option<String>,
+    pub variation_key: String,
+    pub experiment_id: Option<String>,
+    pub entry_source: String,
+}
+
+// Optional facts a paywall event carries. The core keeps only the fields the
+// event type allows
+#[derive(Debug, Clone)]
+pub struct PaywallEventDetail {
+    pub action_id: Option<String>,
+    pub package_key: Option<String>,
+    pub product_id: Option<String>,
+    pub transaction_id: Option<String>,
+    pub purchase_result: Option<String>,
+    pub duration_ms: Option<u32>,
+}
+
+impl From<coproduct_core::client::PaywallPresentation> for PaywallPresentation {
+    fn from(p: coproduct_core::client::PaywallPresentation) -> Self {
+        Self {
+            presentation_id: p.presentation_id,
+            paywall_id: p.paywall_id,
+            paywall_version: p.paywall_version as i32,
+            placement_flag: p.placement_flag,
+            variation_key: p.variation_key,
+            experiment_id: p.experiment_id,
+            entry_source: p.entry_source,
+        }
+    }
+}
+
+impl From<PaywallPresentation> for coproduct_core::client::PaywallPresentation {
+    fn from(p: PaywallPresentation) -> Self {
+        Self {
+            presentation_id: p.presentation_id,
+            paywall_id: p.paywall_id,
+            paywall_version: i64::from(p.paywall_version),
+            placement_flag: p.placement_flag,
+            variation_key: p.variation_key,
+            experiment_id: p.experiment_id,
+            entry_source: p.entry_source,
+        }
+    }
+}
+
+impl From<PaywallEventDetail> for coproduct_core::client::PaywallEventDetail {
+    fn from(d: PaywallEventDetail) -> Self {
+        Self {
+            action_id: d.action_id,
+            package_key: d.package_key,
+            product_id: d.product_id,
+            transaction_id: d.transaction_id,
+            purchase_result: d.purchase_result,
+            duration_ms: d.duration_ms,
+        }
+    }
+}
+
+/// Turns analytics collection on or off at runtime
+#[frb(sync)]
+pub fn set_analytics_enabled(client: &CoproductClientHandle, enabled: bool) {
+    client.inner.set_analytics_enabled(enabled);
+}
+
+/// Sends buffered analytics events now. Failures are logged and never surface
+pub async fn flush_events(client: &CoproductClientHandle) {
+    let _ = client.inner.flush_events().await;
+}
+
+/// Starts an onboarding flow session and returns its id
+#[frb(sync)]
+pub fn begin_flow_session(client: &CoproductClientHandle) -> String {
+    client.inner.begin_flow_session()
+}
+
+/// Records an onboarding flow event for a session
+#[frb(sync)]
+pub fn track_flow_event(
+    client: &CoproductClientHandle,
+    event_type: String,
+    session_id: String,
+    flow_id: Option<String>,
+    screen_id: Option<String>,
+) {
+    client.inner.track_flow_event(
+        &event_type,
+        &session_id,
+        flow_id.as_deref(),
+        screen_id.as_deref(),
+    );
+}
+
+/// Notes the version read from an onboarding flow's own document, so its events
+/// carry it when the snapshot does not list the flow
+#[frb(sync)]
+pub fn note_flow_version(client: &CoproductClientHandle, flow_id: String, version: i32) {
+    client.inner.note_flow_version(&flow_id, i64::from(version));
+}
+
+/// Notes that a paywall was requested, before it is presented
+#[frb(sync)]
+pub fn note_paywall_requested(client: &CoproductClientHandle, paywall_id: String) {
+    client.inner.note_paywall_requested(&paywall_id);
+}
+
+/// Records a paywall impression and returns the presentation later events carry
+#[frb(sync)]
+pub fn begin_paywall_presentation(
+    client: &CoproductClientHandle,
+    paywall_id: String,
+    paywall_version: i32,
+    placement_flag: Option<String>,
+) -> PaywallPresentation {
+    client
+        .inner
+        .begin_paywall_presentation(
+            &paywall_id,
+            i64::from(paywall_version),
+            placement_flag.as_deref(),
+        )
+        .into()
+}
+
+/// Records an event on a presented paywall
+#[frb(sync)]
+pub fn track_paywall_event(
+    client: &CoproductClientHandle,
+    presentation: PaywallPresentation,
+    event_type: String,
+    detail: PaywallEventDetail,
+) {
+    client
+        .inner
+        .track_paywall_event(&presentation.into(), &event_type, &detail.into());
+}
+
+/// Notes that the host read a placement flag, so its assignment is logged
+#[frb(sync)]
+pub fn note_placement_read(client: &CoproductClientHandle, flag_key: String) {
+    client.inner.note_placement_read(&flag_key);
+}
+
+/// Records the choices a user selected on an onboarding screen
+#[frb(sync)]
+pub fn track_flow_answers(
+    client: &CoproductClientHandle,
+    flow_id: String,
+    screen_id: String,
+    screen_html: String,
+    answers: HashMap<String, Vec<String>>,
+) {
+    client
+        .inner
+        .track_flow_answers(&flow_id, &screen_id, &screen_html, &answers);
 }
 
 // Provider lifecycle state crossing the boundary. Mirrors the core enum
@@ -424,6 +591,17 @@ impl From<coproduct_core::polling::PollOutcome> for PollOutcome {
 #[frb(sync)]
 pub fn state(client: &CoproductClientHandle) -> ProviderState {
     client.inner.state().into()
+}
+
+// Microseconds the host timer waits before its next normal poll, a synchronous
+// in-memory read. The host passes its configured interval, and the core
+// shortens it to 2s while the held snapshot belongs to a development or staging
+// environment. Microseconds match FfiConfig's poll_interval_us
+#[frb(sync)]
+pub fn effective_poll_interval_us(client: &CoproductClientHandle, configured_us: i64) -> i64 {
+    let configured = std::time::Duration::from_micros(configured_us.max(0) as u64);
+    let effective = client.inner.effective_poll_interval(configured);
+    i64::try_from(effective.as_micros()).unwrap_or(i64::MAX)
 }
 
 // Drive one poll. Async because it performs the network request
@@ -1195,6 +1373,7 @@ mod lifecycle_conversion_tests {
             poll_interval_us: 45_000_000,
             startup_timeout_us: 2_500_000,
             endpoint: Some("https://h".to_string()),
+            analytics_enabled: true,
         }
         .into_core();
         assert_eq!(core.poll_interval, Some(std::time::Duration::from_secs(45)));
@@ -1204,6 +1383,35 @@ mod lifecycle_conversion_tests {
         );
         assert_eq!(core.endpoint.as_deref(), Some("https://h"));
         assert!(core.anonymous_id.is_none());
+        assert!(core.analytics_enabled);
+    }
+
+    #[test]
+    fn analytics_records_cross_the_bridge_and_round_trip_to_core() {
+        let presentation = PaywallPresentation {
+            presentation_id: "p".to_string(),
+            paywall_id: "pw_1".to_string(),
+            paywall_version: 3,
+            placement_flag: Some("paywall-main".to_string()),
+            variation_key: "default".to_string(),
+            experiment_id: None,
+            entry_source: "placement".to_string(),
+        };
+        let detail = PaywallEventDetail {
+            action_id: Some("purchase".to_string()),
+            package_key: None,
+            product_id: None,
+            transaction_id: None,
+            purchase_result: None,
+            duration_ms: Some(10),
+        };
+        let core_presentation: coproduct_core::client::PaywallPresentation = presentation.into();
+        let core_detail: coproduct_core::client::PaywallEventDetail = detail.into();
+        assert_eq!(core_presentation.paywall_version, 3);
+        assert_eq!(core_detail.duration_ms, Some(10));
+        let back = PaywallPresentation::from(core_presentation);
+        assert_eq!(back.paywall_version, 3);
+        assert_eq!(back.placement_flag.as_deref(), Some("paywall-main"));
     }
 }
 

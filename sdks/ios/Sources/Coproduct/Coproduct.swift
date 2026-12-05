@@ -69,6 +69,20 @@ public enum Coproduct {
         }
     }
 
+    /// Turn analytics collection on or off at runtime. Turning it off discards
+    /// buffered events and stops every analytics request. The SDK does not
+    /// store the choice, so pass it in ``CoproductConfig/analyticsEnabled`` on
+    /// each launch. Turning it on still sends nothing while the user refuses
+    /// tracking, unless ``CoproductConfig/respectsTrackingAuthorization`` is
+    /// false. A call before initialize logs and does nothing.
+    public static func setAnalyticsEnabled(_ enabled: Bool) {
+        guard let consent = Instances.shared.analyticsConsent() else {
+            logIdentityBeforeInitialize("setAnalyticsEnabled")
+            return
+        }
+        consent.setHostEnabled(enabled)
+    }
+
     /// Clear the identified user and return to an anonymous identity.
     /// Fire-and-forget; a call before initialize logs and does nothing.
     public static func signOut() {
@@ -390,38 +404,6 @@ public enum Coproduct {
     public static func shutdown() async {
         await Instances.shared.shutdown()
     }
-
-    /// Turn on GPS geo-fence targeting. Requests OS location permission (the first
-    /// and only prompt), then starts a foreground refresh loop at the default
-    /// 2-minute cadence, publishing `device_location` so geo-fence rules evaluate
-    /// live. Opt-in: nothing happens until the host calls this. Returns whether
-    /// permission was granted. A call before initialize logs and returns false.
-    @discardableResult
-    public static func enableLocation() async -> Bool {
-        guard let monitor = Instances.shared.locationMonitor() else {
-            NSLog("[Coproduct] enableLocation called before initialize")
-            return false
-        }
-        return await monitor.enable()
-    }
-
-    /// Set the foreground refresh interval in seconds, enabling location if it was
-    /// not already. `0` takes a single fix without a repeating loop; values below a
-    /// 30-second floor are clamped. Returns whether permission was granted.
-    @discardableResult
-    public static func setLocationUpdateInterval(_ seconds: TimeInterval) async -> Bool {
-        guard let monitor = Instances.shared.locationMonitor() else {
-            NSLog("[Coproduct] setLocationUpdateInterval called before initialize")
-            return false
-        }
-        return await monitor.setInterval(seconds)
-    }
-
-    /// Read one GPS fix on demand and publish it. A no-op until location has been
-    /// enabled.
-    public static func refreshLocation() async {
-        await Instances.shared.locationMonitor()?.refreshNow()
-    }
 }
 
 public enum EvaluationHookStage: Sendable, Equatable {
@@ -573,22 +555,24 @@ extension CoproductError {
 /// late completion cannot resurrect the instance. The stored instance also
 /// remembers the sdk key it was initialized with so a re-init with a different
 /// key can warn without exporting the secret back over FFI
-final class Instances: @unchecked Sendable {
-    static let shared = Instances()
+package final class Instances: @unchecked Sendable {
+    package static let shared = Instances()
     private let lock = NSLock()
 
     /// A client paired with the sdk key it was initialized with. The key is
     /// kept in Swift only and never crosses FFI again. The host-driven polling
     /// timer and the network monitor are retained here so they live exactly as
-    /// long as the instance and are cancelled when the instance shuts down
+    /// long as the instance and are cancelled when the instance shuts down. The
+    /// location source is built on first use, so it starts nil
     private struct Stored {
         let client: CoproductFFI.CoproductClient
         let sdkKey: String
         let timer: HostTimer?
         let networkMonitor: NetworkMonitor?
-        let locationMonitor: LocationMonitor?
+        var locationSource: (any LocationSource)?
         let secureStore: AnonymousIdCapturingSecureStore
         let identityLinker: IdentityLinker
+        let analyticsConsent: AnalyticsConsent
     }
 
     private var _defaultInstance: Stored?
@@ -609,16 +593,46 @@ final class Instances: @unchecked Sendable {
         return _defaultInstance?.client
     }
 
-    func locationMonitor() -> LocationMonitor? {
+    /// The live location source for the current instance, built on first use
+    /// from the registered factory. Nil before initialize or when no location
+    /// support is registered. Built under the instance lock so a concurrent
+    /// shutdown either takes it with the instance and cancels it, or runs first
+    /// and leaves nothing to build against
+    package func locationSource() -> (any LocationSource)? {
+        // Read the factory before taking the instance lock so the two locks
+        // never nest
+        guard let makeSource = LocationRegistry.registeredMakeSource() else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        return _defaultInstance?.locationMonitor
+        guard let stored = _defaultInstance else { return nil }
+        if let existing = stored.locationSource { return existing }
+        // Each fix publishes device_location so a geo-fence re-evaluates through
+        // the observer fanout, and persists it for the next launch's seed. A weak
+        // capture keeps the source from retaining a shut-down client. A
+        // revocation deletes the saved fix so the next launch does not restore
+        // it. The live attribute stays until relaunch because the core's
+        // auto-populated layer has no removal path
+        let source = makeSource(
+            { [weak inner = stored.client] lat, lng in
+                inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
+                LocationStore().write(lat: lat, lng: lng)
+            },
+            { LocationStore().clear() }
+        )
+        _defaultInstance?.locationSource = source
+        return source
     }
 
     func anonymousId() -> String? {
         lock.lock()
         defer { lock.unlock() }
         return _defaultInstance?.secureStore.anonymousId
+    }
+
+    func analyticsConsent() -> AnalyticsConsent? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _defaultInstance?.analyticsConsent
     }
 
     func identityLinker() -> IdentityLinker? {
@@ -665,9 +679,17 @@ final class Instances: @unchecked Sendable {
         // Wrap whichever secure store is in use so the anonymous id the core
         // reads or writes through it is remembered for the anonymousId accessor
         let secureStore = AnonymousIdCapturingSecureStore(inner: config.secureStore ?? KeychainSecureStore())
+        // The core starts with the combined decision, so a launch after the user
+        // refused tracking never sends the events a previous launch left queued
+        let consent = AnalyticsConsent(
+            hostEnabled: config.analyticsEnabled,
+            respectsTrackingAuthorization: config.respectsTrackingAuthorization
+        )
+        var coreConfig = config
+        coreConfig.analyticsEnabled = consent.isEnabled
         let inner: CoproductFFI.CoproductClient
         do {
-            inner = try await Self.doInitialize(sdkKey: sdkKey, config: config, secureStore: secureStore)
+            inner = try await Self.doInitialize(sdkKey: sdkKey, config: coreConfig, secureStore: secureStore)
         } catch {
             // If a shutdown ran during this init, always report the same
             // cancelled error instead of whatever the cancelled work threw, so
@@ -685,8 +707,18 @@ final class Instances: @unchecked Sendable {
         // recurring schedule. The foreground fast path re-polls when the app
         // returns to the foreground. A weak capture avoids the timer keeping a
         // shut-down client alive
+        let configuredInterval = config.pollInterval
+        let configuredSecs = try safeUInt64Seconds(configuredInterval, field: "pollInterval")
         let timer = HostTimer(
-            interval: config.pollInterval,
+            interval: configuredInterval,
+            currentInterval: { [weak inner] in
+                // The core drops the interval to 2s while the held snapshot
+                // belongs to a development or staging environment. Any other
+                // environment keeps the configured value, fractional part included
+                guard let inner else { return configuredInterval }
+                let effective = inner.effectivePollIntervalSecs(configuredSecs: configuredSecs)
+                return effective == configuredSecs ? configuredInterval : TimeInterval(effective)
+            },
             pollOnForeground: config.pollOnForeground
         ) { [weak inner] in
             // The poll outcome drives the timer's next fire, so a 429 retry-after
@@ -706,22 +738,13 @@ final class Instances: @unchecked Sendable {
             }
         )
 
-        // Constructed but NOT enabled: location is opt-in. Each fix publishes
-        // device_location (so a geo-fence re-evaluates through the observer fanout)
-        // and persists for the next launch's seed. A weak capture keeps the monitor
-        // from retaining a shut-down client
-        let locationMonitor = LocationMonitor { [weak inner] lat, lng in
-            inner?.setAutoPopulated(attributes: ["device_location": .numberList([lat, lng])])
-            LocationStore().write(lat: lat, lng: lng)
-        }
-
         guard storeIfCurrent(
             Stored(
                 client: inner,
                 sdkKey: sdkKey,
                 timer: timer,
                 networkMonitor: networkMonitor,
-                locationMonitor: locationMonitor,
+                locationSource: nil,
                 secureStore: secureStore,
                 identityLinker: IdentityLinker(
                     client: HttpPaywallClient(
@@ -730,7 +753,8 @@ final class Instances: @unchecked Sendable {
                         session: IdentityLinker.sessionOverrideForTesting ?? .shared
                     ),
                     anonymousId: { [secureStore] in secureStore.anonymousId }
-                )
+                ),
+                analyticsConsent: consent
             ),
             generation: claimedGeneration
         ) else {
@@ -739,11 +763,13 @@ final class Instances: @unchecked Sendable {
             // cancellation so the caller never sees initialize succeed against a
             // torn-down SDK
             networkMonitor.cancel()
-            locationMonitor.cancel()
             await inner.shutdown()
             throw CoproductError.cancelledByShutdown
         }
 
+        consent.start { [weak inner] enabled in
+            inner?.setAnalyticsEnabled(enabled: enabled)
+        }
         timer.start()
         networkMonitor.start()
         // Signal reactive surfaces that subscribed before a default instance
@@ -816,11 +842,26 @@ final class Instances: @unchecked Sendable {
         for (key, value) in UtmStore().utmAttributes() {
             autoAttributes[key] = value
         }
-        // Seed device_location from the last stored fix so a geo-fence can evaluate
-        // from the last known position at launch. Live acquisition starts only when
-        // the host enables location, never here, so no permission prompt appears
-        for (key, value) in LocationStore().locationAttributes() {
-            autoAttributes[key] = value
+        // Seed device_location from the last stored fix so a geo-fence evaluates
+        // at launch. The permission check never prompts. Unregistered support or
+        // a missed deadline skips the restore and keeps the fix, and a denied or
+        // restricted permission deletes it. The fix is read once, before the
+        // check, because nothing can save a newer one before the instance is
+        // visible
+        let savedLocation = LocationStore().locationAttributes()
+        if !savedLocation.isEmpty {
+            switch await LocationRegistry.savedLocationPermission() {
+            case .permitted:
+                for (key, value) in savedLocation {
+                    autoAttributes[key] = value
+                }
+            case .revoked:
+                LocationStore().clear()
+            case .timedOut:
+                NSLog("[Coproduct] location permission check timed out, launching without the saved location")
+            case .unregistered:
+                break
+            }
         }
         await client.setAutoPopulatedNow(attributes: autoAttributes)
 
@@ -930,15 +971,16 @@ final class Instances: @unchecked Sendable {
         // Cancel the recurring poll before tearing down the client so no fire
         // closure races against the in-flight shutdown
         stored?.timer?.stop()
+        stored?.analyticsConsent.stop()
         stored?.networkMonitor?.cancel()
-        stored?.locationMonitor?.cancel()
+        stored?.locationSource?.cancel()
         await stored?.client.shutdown()
     }
 }
 
 // User agent sent on every snapshot fetch, identifying the
-// platform. The version is a development version token
-let coproductUserAgent = "coproduct-ios/0.0.1-dev"
+// platform and the released SDK version
+let coproductUserAgent = "coproduct-ios/\(coproductSDKVersion)"
 
 // Free functions rather than members of the Coproduct namespace so the
 // unqualified initialize call resolves to the generated module-level
@@ -988,7 +1030,8 @@ private func toFfiConfig(_ config: CoproductConfig) throws -> FfiConfig {
         startupTimeoutSecs: safeUInt64Seconds(config.startupTimeout, field: "startupTimeout"),
         anonymousId: config.anonymousId,
         endpoint: config.endpoint,
-        pollOnForeground: config.pollOnForeground
+        pollOnForeground: config.pollOnForeground,
+        analyticsEnabled: config.analyticsEnabled
     )
 }
 

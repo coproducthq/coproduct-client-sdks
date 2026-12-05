@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreLocation
 import Foundation
 import Photos
 import UserNotifications
@@ -55,55 +54,13 @@ public enum PermissionBridge {
         }
     }
 
-    @MainActor
+    // The location prompt lives in the location product, so without its
+    // registration the step reports denied and names the line to add
     private static func requestLocationAccess() async -> String {
-        let manager = CLLocationManager()
-        let current = manager.authorizationStatus
-        if current != .notDetermined {
-            return locationStatus(current)
+        guard let handler = LocationRegistry.registeredPermissionHandler() else {
+            NSLog("[Coproduct] Location permission needs location support. Add the CoproductLocation product, then add import CoproductLocation and call Coproduct.registerLocationSupport() at launch")
+            return "denied"
         }
-        let requester = LocationPermissionRequester(manager: manager)
-        return locationStatus(await requester.requestAndAwaitDecision())
-    }
-
-    private static func locationStatus(_ status: CLAuthorizationStatus) -> String {
-        switch status {
-        case .authorizedWhenInUse, .authorizedAlways: return "granted"
-        case .denied: return "denied"
-        case .restricted: return "restricted"
-        case .notDetermined: return "notDetermined"
-        @unknown default: return "denied"
-        }
-    }
-}
-
-/// `CLLocationManager` reports its authorization decision through a delegate
-/// callback, not a completion handler, so this bridges that to a single
-/// `async` call.
-@MainActor
-private final class LocationPermissionRequester: NSObject, CLLocationManagerDelegate {
-    private let manager: CLLocationManager
-    private var continuation: CheckedContinuation<CLAuthorizationStatus, Never>?
-
-    init(manager: CLLocationManager) {
-        self.manager = manager
-        super.init()
-    }
-
-    func requestAndAwaitDecision() async -> CLAuthorizationStatus {
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            manager.delegate = self
-            manager.requestWhenInUseAuthorization()
-        }
-    }
-
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        guard status != .notDetermined else { return }
-        Task { @MainActor in
-            continuation?.resume(returning: status)
-            continuation = nil
-        }
+        return await handler()
     }
 }

@@ -1,3 +1,4 @@
+import type { FlowAnalytics } from '../paywall/paywallAnalytics';
 import type { OnboardingFlowGraph } from './models/onboardingFlowGraph';
 
 // This package needs flag evaluation, sdkContext, and an onboarding-flow
@@ -46,4 +47,9 @@ export interface CoproductClient {
   // fetchOnboardingFlow, so a content edit is guaranteed visible on
   // refresh rather than only eventually.
   refresh(): Promise<void>;
+
+  // Where the flow's onboarding events go. Optional: an adapter that omits it
+  // gets the analytics backed by the shared Coproduct instance, so a custom
+  // adapter still records events.
+  readonly flowAnalytics?: FlowAnalytics;
 }

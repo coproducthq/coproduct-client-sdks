@@ -33,7 +33,7 @@ class HttpPaywallClient(
     private val edgeBaseUrl: String = "https://sdk.coproduct.app",
     private val apiBaseUrl: String = "https://api.coproduct.app",
     private val contentBaseUrl: String = "https://content.coproduct.app",
-) : PaywallClient {
+) : AttributedPaywallClient {
 
     override suspend fun fetchPaywall(paywallId: String): PaywallSnapshot? =
         if (envSlug != null) fetchFromContentCdn(paywallId, envSlug) else fetchFromApi(paywallId)
@@ -84,6 +84,28 @@ class HttpPaywallClient(
         expiresDateIso: String?,
         signedTransaction: String?,
         purchaseToken: String?,
+    ): List<Entitlement> = recordPurchaseWithAttribution(
+        appUserId = appUserId,
+        platform = platform,
+        storeProductId = storeProductId,
+        storeTransactionId = storeTransactionId,
+        purchaseDateIso = purchaseDateIso,
+        expiresDateIso = expiresDateIso,
+        signedTransaction = signedTransaction,
+        purchaseToken = purchaseToken,
+        attribution = null,
+    )
+
+    override suspend fun recordPurchaseWithAttribution(
+        appUserId: String,
+        platform: String,
+        storeProductId: String,
+        storeTransactionId: String,
+        purchaseDateIso: String,
+        expiresDateIso: String?,
+        signedTransaction: String?,
+        purchaseToken: String?,
+        attribution: PurchaseAttribution?,
     ): List<Entitlement> = withContext(Dispatchers.IO) {
         val transaction = JSONObject().apply {
             put("store_transaction_id", storeTransactionId)
@@ -97,6 +119,13 @@ class HttpPaywallClient(
             put("platform", platform)
             put("store_product_id", storeProductId)
             put("transaction", transaction)
+            if (attribution != null) {
+                put("paywall_id", attribution.paywallId)
+                put("paywall_version", attribution.paywallVersion)
+                put("presentation_id", attribution.presentationId)
+                put("variation_key", attribution.variationKey)
+                if (attribution.experimentId != null) put("experiment_id", attribution.experimentId)
+            }
         }
         val connection = openConnection("$apiBaseUrl/v1/purchases", "POST", withAuth = true, body = requestBody)
         throwIfError(connection)

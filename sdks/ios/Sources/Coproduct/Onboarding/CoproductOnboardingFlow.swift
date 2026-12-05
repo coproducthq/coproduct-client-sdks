@@ -65,7 +65,10 @@ public struct CoproductOnboardingFlow<Splash: View>: View {
 
     private func bootIfNeeded() async {
         guard boot == nil else { return }
-        guard let flowId = client.resolveStringFlag(flagKey) else { return }
+        // A host adapter that supplies no analytics still reports to the
+        // default client's shared core
+        let analytics = client.flowAnalytics ?? FfiFlowAnalytics()
+        guard let flowId = OnboardingPlacement.resolveFlowId(client: client, flagKey: flagKey, analytics: analytics) else { return }
         guard let graph = await client.fetchOnboardingFlow(flowId) else { return }
 
         let progressStore = LocalProgressStore()
@@ -73,7 +76,8 @@ public struct CoproductOnboardingFlow<Splash: View>: View {
         let runtime = FlowRuntime(
             client: client, progressStore: progressStore, flowId: flowId, flowVersion: progress?.version ?? 1,
             onEvent: onEvent, onRequestPermission: onRequestPermission, onOpenUrl: onOpenUrl,
-            onShowPaywall: onShowPaywall, onNativeOperation: onNativeOperation
+            onShowPaywall: onShowPaywall, onNativeOperation: onNativeOperation,
+            analytics: analytics
         )
         let html = runtime.buildShellHtml(
             graph: graph, flowId: flowId, initialScreenId: progress?.screenId,
@@ -154,5 +158,16 @@ struct OnboardingWebView: UIViewRepresentable {
             Task { [weak self] in await self?.currentRuntime?.handleNavigationRequest(url) }
             return .cancel
         }
+    }
+}
+
+enum OnboardingPlacement {
+    /// Resolves the flow id the placement flag serves and notes the read. The
+    /// note comes before the caller's nil check, so a flag that serves no flow
+    /// still logs its assignment.
+    static func resolveFlowId(client: CoproductClient, flagKey: String, analytics: FlowAnalytics) -> String? {
+        let flowId = client.resolveStringFlag(flagKey)
+        GuardedFlowAnalytics(analytics).notePlacementRead(flagKey: flagKey)
+        return flowId
     }
 }

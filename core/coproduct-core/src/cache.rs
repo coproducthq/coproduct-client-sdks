@@ -55,7 +55,7 @@ static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Build a unique sibling temp path for an atomic write. The final `rename` is
 /// atomic, but the staging file must be private to this write to preserve that
-fn staging_path(final_path: &Path) -> PathBuf {
+pub(crate) fn staging_path(final_path: &Path) -> PathBuf {
     let seq = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let name = final_path
         .file_name()

@@ -1,0 +1,34 @@
+# An edit to a PR title or description restarts only these checks, not the
+# full suite. Both run on every event, because GitHub counts a skipped job as
+# passed
+name: PR title checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: scripts/release/ci-report.sh "PR title" -- scripts/release/pr-title.sh "$TITLE"
+
+  core:
+    name: Shared core release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          base=$(scripts/release/pr-base.sh)
+          scripts/release/ci-report.sh "Shared core release" -- scripts/release/core-changed.sh --check "$base" "$TITLE"

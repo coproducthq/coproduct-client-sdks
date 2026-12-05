@@ -4,7 +4,7 @@ import Foundation
 /// than reusing the core's injected `HostTransport`, which has no public
 /// accessor for the sdk key or a request client. `sdkKey` is the same
 /// string the host app already passed to `Coproduct.initialize(sdkKey:)`.
-public final class HttpPaywallClient: PaywallClient, @unchecked Sendable {
+public final class HttpPaywallClient: AttributedPaywallClient, @unchecked Sendable {
     private let sdkKey: String
     private let envSlug: String?
     private let edgeBaseUrl: String
@@ -105,6 +105,30 @@ public final class HttpPaywallClient: PaywallClient, @unchecked Sendable {
         signedTransaction: String?,
         purchaseToken: String?
     ) async throws -> [Entitlement] {
+        try await recordPurchaseWithAttribution(
+            appUserId: appUserId,
+            platform: platform,
+            storeProductId: storeProductId,
+            storeTransactionId: storeTransactionId,
+            purchaseDate: purchaseDate,
+            expiresDate: expiresDate,
+            signedTransaction: signedTransaction,
+            purchaseToken: purchaseToken,
+            attribution: nil
+        )
+    }
+
+    public func recordPurchaseWithAttribution(
+        appUserId: String,
+        platform: String,
+        storeProductId: String,
+        storeTransactionId: String,
+        purchaseDate: Date,
+        expiresDate: Date?,
+        signedTransaction: String?,
+        purchaseToken: String?,
+        attribution: PurchaseAttribution?
+    ) async throws -> [Entitlement] {
         let isoFormatter = ISO8601DateFormatter()
         var transaction: [String: Any] = [
             "store_transaction_id": storeTransactionId,
@@ -119,12 +143,21 @@ public final class HttpPaywallClient: PaywallClient, @unchecked Sendable {
         if let purchaseToken {
             transaction["purchase_token"] = purchaseToken
         }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "anonymous_id": appUserId,
             "platform": platform,
             "store_product_id": storeProductId,
             "transaction": transaction,
         ]
+        if let attribution {
+            body["paywall_id"] = attribution.paywallId
+            body["paywall_version"] = attribution.paywallVersion
+            body["presentation_id"] = attribution.presentationId
+            body["variation_key"] = attribution.variationKey
+            if let experimentId = attribution.experimentId {
+                body["experiment_id"] = experimentId
+            }
+        }
         let (data, response) = try await post(path: "/v1/purchases", json: body)
         try throwIfError(response, data: data)
         return try entitlements(from: data)

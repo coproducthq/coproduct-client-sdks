@@ -22,9 +22,12 @@ class InitIdentity {
 /// Maps the validated public config to the FRB/core config. Durations cross as
 /// microseconds and the endpoint as its canonical string, or null for the core
 /// default. Request timeout and foreground polling are host behavior and do not
-/// cross into the core config.
-frb.FfiConfig ffiConfigFor(CoproductConfig config) => frb.FfiConfig(
-  pollIntervalUs: config.pollInterval.inMicroseconds,
-  startupTimeoutUs: config.startupTimeout.inMicroseconds,
-  endpoint: config.endpoint?.toString(),
-);
+/// cross into the core config. [analyticsEnabled] replaces the config's own
+/// value, so the core can start with the combined analytics decision.
+frb.FfiConfig ffiConfigFor(CoproductConfig config, {bool? analyticsEnabled}) =>
+    frb.FfiConfig(
+      pollIntervalUs: config.pollInterval.inMicroseconds,
+      startupTimeoutUs: config.startupTimeout.inMicroseconds,
+      endpoint: config.endpoint?.toString(),
+      analyticsEnabled: analyticsEnabled ?? config.analyticsEnabled,
+    );

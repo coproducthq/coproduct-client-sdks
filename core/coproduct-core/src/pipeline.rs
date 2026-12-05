@@ -13,6 +13,10 @@ pub struct EvaluationOutcome {
     pub reason: EvaluationReason,
     pub error_code: Option<EvaluationErrorCode>,
     pub error_message: Option<String>,
+    /// The targeting rule whose variation was served. `None` for the
+    /// fallthrough, the off variation, an error, and a matched rule whose
+    /// variation was absorbed into the off variation
+    pub rule_id: Option<String>,
 }
 
 impl EvaluationOutcome {
@@ -22,6 +26,7 @@ impl EvaluationOutcome {
             reason: EvaluationReason::TargetingMatch,
             error_code: None,
             error_message: None,
+            rule_id: None,
         }
     }
 
@@ -31,6 +36,7 @@ impl EvaluationOutcome {
             reason: EvaluationReason::Error,
             error_code: Some(code),
             error_message: Some(message.to_string()),
+            rule_id: None,
         }
     }
 }
@@ -144,6 +150,7 @@ fn circuit_break_off(
         reason: EvaluationReason::Off,
         error_code: Some(EvaluationErrorCode::RuleCircuitBreak),
         error_message: Some(message.to_string()),
+        rule_id: None,
     }
 }
 
@@ -208,7 +215,14 @@ fn run_pipeline_body(
     // when the variation reference is dangling
     use crate::rule_walker::{RuleWalkResult, walk_rules};
     let outcome = match walk_rules(flag, ctx, &snapshot.segments) {
-        RuleWalkResult::Match { variation, .. } => serve_matched_rule_or_absorb(flag, &variation),
+        RuleWalkResult::Match { rule_id, variation } => {
+            let mut served = serve_matched_rule_or_absorb(flag, &variation);
+            // The rule's id rides along only when its own variation was served
+            if served.reason == EvaluationReason::TargetingMatch {
+                served.rule_id = Some(rule_id);
+            }
+            served
+        }
         RuleWalkResult::CircuitBreak => circuit_break_off(
             snapshot,
             flag_key,
@@ -327,6 +341,7 @@ pub(crate) fn serve_variation(
         reason,
         error_code,
         error_message: error_message.map(str::to_string),
+        rule_id: None,
     }
 }
 

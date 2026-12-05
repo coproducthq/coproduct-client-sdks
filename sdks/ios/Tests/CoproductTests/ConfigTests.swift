@@ -11,11 +11,17 @@ final class ConfigTests: XCTestCase {
         XCTAssertNil(config.secureStore)
         XCTAssertNil(config.endpoint)
         XCTAssertEqual(config.pollOnForeground, true)
+        XCTAssertTrue(config.analyticsEnabled)
+        XCTAssertTrue(config.respectsTrackingAuthorization)
         XCTAssertNil(config.evaluationListener)
         // requestTimeout defaults to nil meaning the platform transport uses
         // its native default (URLSession 60s on iOS)
         XCTAssertNil(config.requestTimeout)
         XCTAssertEqual(config.apiBaseUrl, "https://api.coproduct.app")
+    }
+
+    func testAnalyticsEnabledOverride() {
+        XCTAssertFalse(CoproductConfig(analyticsEnabled: false).analyticsEnabled)
     }
 
     func testApiBaseUrlOverride() {

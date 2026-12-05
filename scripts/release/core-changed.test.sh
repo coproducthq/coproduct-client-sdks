@@ -53,6 +53,24 @@ if ! check 'fix: move' && grep -q 'react-native' out.txt; then pass 'moving a sh
 setup; echo 'regen' >> ffi/coproduct-ffi-frb/src/frb_generated.rs; g commit -qam gen
 if check 'fix: x' && grep -q 'No shared core changes' out.txt; then pass 'generated files need no trigger'; else fail 'generated files need no trigger'; cat out.txt; fi
 
+setup; echo 'fn b() {}' >> core/coproduct-core/src/lib.rs; g commit -qam core
+if ! check 'fix(core): x' && grep -q 'core → react-native, flutter, ios' out.txt && grep -q 'ios: not on the release pipeline, so no trigger is needed' out.txt; then pass 'core change affects ios, which is skipped off the pipeline'; else fail 'core change affects ios, which is skipped off the pipeline'; cat out.txt; fi
+
+setup; echo 'fn v() {}' >> ffi/coproduct-ffi-uniffi/src/lib.rs; g commit -qam uniffi
+if ! check 'fix(ios): x' && grep -q 'uniffi → react-native, ios' out.txt && grep -q 'ios: not on the release pipeline, so no trigger is needed' out.txt; then pass 'uniffi change affects ios, which is skipped off the pipeline'; else fail 'uniffi change affects ios, which is skipped off the pipeline'; cat out.txt; fi
+
+# Once ios is on the pipeline, a shared change needs its trigger too
+for shared in core/coproduct-core/src/lib.rs ffi/coproduct-ffi-uniffi/src/lib.rs; do
+  setup
+  mkdir -p sdks/ios && echo '// ios' > sdks/ios/Package.swift
+  jq '.packages["sdks/ios"] = {"release-type": "simple", "component": "ios"}' .github/release-please-config.json > cfg.tmp && mv cfg.tmp .github/release-please-config.json
+  g add -A && g commit -qm ios && base=$(git rev-parse HEAD)
+  echo 'fn w() {}' >> "$shared"; g commit -qam shared
+  if ! check 'fix: x' && grep -q 'ios: this PR changes shared core files' out.txt; then pass "a $shared change needs the ios trigger"; else fail "a $shared change needs the ios trigger"; cat out.txt; fi
+  CORE_BASE="$base" "$script" >/dev/null && g add -A && g commit -qm trigger
+  if check 'fix: x' && [ -s sdks/ios/CORE_RELEASE_TRIGGER ]; then pass "writing triggers satisfies the ios check for $shared"; else fail "writing triggers satisfies the ios check for $shared"; cat out.txt; fi
+done
+
 setup; echo 'fn b() {}' >> core/coproduct-core/src/lib.rs
 CORE_BASE="$base" "$script" >/dev/null; first=$(cat sdks/react-native/coproduct/CORE_RELEASE_TRIGGER)
 CORE_BASE="$base" "$script" >/dev/null; second=$(cat sdks/react-native/coproduct/CORE_RELEASE_TRIGGER)

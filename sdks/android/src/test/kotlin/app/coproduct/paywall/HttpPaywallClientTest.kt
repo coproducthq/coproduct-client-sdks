@@ -170,4 +170,66 @@ class HttpPaywallClientTest {
         assertEquals(404, error.statusCode)
         assertEquals("unknown_product", error.code)
     }
+
+    private fun captureBody(into: MutableList<JSONObject>) {
+        server.createContext("/v1/purchases") { exchange ->
+            into.add(JSONObject(exchange.requestBody.bufferedReader().readText()))
+            val body = """{"appUserId":"u-1","entitlements":[]}""".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+    }
+
+    @Test
+    fun `recordPurchaseWithAttribution sends the paywall view fields at the top level`() = runTest {
+        val bodies = mutableListOf<JSONObject>()
+        captureBody(bodies)
+        val client = HttpPaywallClient(sdkKey = "cpk_test", apiBaseUrl = baseUrl)
+
+        client.recordPurchaseWithAttribution(
+            "u-1", "ANDROID", "premium_monthly", "tx-1", "2026-10-19T00:00:00.000Z", null, null, "token-1",
+            PurchaseAttribution("p-1", 7, "pres-1", "v-b", "exp-1"),
+        )
+
+        val body = bodies.single()
+        assertEquals("p-1", body.getString("paywall_id"))
+        assertEquals(7, body.getInt("paywall_version"))
+        assertEquals("pres-1", body.getString("presentation_id"))
+        assertEquals("v-b", body.getString("variation_key"))
+        assertEquals("exp-1", body.getString("experiment_id"))
+        assertEquals("token-1", body.getJSONObject("transaction").getString("purchase_token"))
+    }
+
+    @Test
+    fun `recordPurchaseWithAttribution omits experiment_id when null`() = runTest {
+        val bodies = mutableListOf<JSONObject>()
+        captureBody(bodies)
+        val client = HttpPaywallClient(sdkKey = "cpk_test", apiBaseUrl = baseUrl)
+
+        client.recordPurchaseWithAttribution(
+            "u-1", "ANDROID", "premium_monthly", "tx-1", "2026-10-19T00:00:00.000Z", null, null, null,
+            PurchaseAttribution("p-1", 7, "pres-1", "v-b"),
+        )
+
+        assertFalse(bodies.single().has("experiment_id"))
+        assertEquals("pres-1", bodies.single().getString("presentation_id"))
+    }
+
+    @Test
+    fun `an unattributed purchase sends no attribution fields`() = runTest {
+        val bodies = mutableListOf<JSONObject>()
+        captureBody(bodies)
+        val client = HttpPaywallClient(sdkKey = "cpk_test", apiBaseUrl = baseUrl)
+
+        client.recordPurchaseWithProof("u-1", "ANDROID", "premium_monthly", "tx-1", "2026-10-19T00:00:00.000Z", null)
+        client.recordPurchaseWithAttribution(
+            "u-1", "ANDROID", "premium_monthly", "tx-1", "2026-10-19T00:00:00.000Z", null, null, null, null,
+        )
+
+        for (body in bodies) {
+            for (key in listOf("paywall_id", "paywall_version", "presentation_id", "variation_key", "experiment_id")) {
+                assertFalse(key, body.has(key))
+            }
+        }
+    }
 }

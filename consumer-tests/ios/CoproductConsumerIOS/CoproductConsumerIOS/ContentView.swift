@@ -41,14 +41,28 @@ struct ContentView: View {
         .task {
             guard !ready else { return }
 
+            // A release gate points the app at a local fixture server through
+            // these variables. Without them the app keeps its dummy key and the
+            // production defaults
+            let environment = ProcessInfo.processInfo.environment
+            let sdkKey = environment["COPRODUCT_SDK_KEY"] ?? "cpk_mob_0123456789abcdefghjkmnpqrstvwxyz"
+            var config = CoproductConfig()
+            if let apiBaseUrl = environment["COPRODUCT_API_BASE_URL"] {
+                config.apiBaseUrl = apiBaseUrl
+            }
+            if let endpoint = environment["COPRODUCT_ENDPOINT"] {
+                config.endpoint = endpoint
+            }
+
             do {
-                try await Coproduct.initialize(sdkKey: "cpk_mob_0123456789abcdefghjkmnpqrstvwxyz")
+                try await Coproduct.initialize(sdkKey: sdkKey, config: config)
                 ready = true
             } catch {
                 state = .fatal
                 consumerLogger.notice(
                     "COPRODUCT_IOS_CONSUMER_STATUS ready=false state=fatal getBool=false observerRegistered=false"
                 )
+                await logPermissionStatus()
                 return
             }
 
@@ -62,7 +76,21 @@ struct ContentView: View {
 
             let statusLine = "COPRODUCT_IOS_CONSUMER_STATUS ready=\(ready) state=\(String(describing: state)) getBool=\(flagValue) observerRegistered=\(observerRegistered)"
             consumerLogger.notice("\(statusLine, privacy: .public)")
+            await logPermissionStatus()
         }
+    }
+
+    // Reports what an onboarding location step would get, so the gate can
+    // check whether location support is wired into this app
+    private func logPermissionStatus() async {
+        let status: String
+        do {
+            status = try await PermissionBridge.requestPermission("location")["status"] ?? "missing"
+        } catch {
+            status = "error"
+        }
+        let permissionLine = "COPRODUCT_IOS_PERMISSION_STATUS location=\(status)"
+        consumerLogger.notice("\(permissionLine, privacy: .public)")
     }
 }
 

@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../coproduct_client.dart' show currentCoproductClient;
+import '../coproduct_client.dart'
+    show currentCoproductClient, paywallAnalyticsOf;
 import '../coproduct_scope.dart';
 import 'http_paywall_client.dart';
 import 'method_channel_paywall_bridge.dart';
@@ -43,6 +44,10 @@ abstract interface class FlagReader {
 class CoproductPaywall extends StatefulWidget {
   final String paywallId;
 
+  /// The placement flag the paywallId was read from. Pass it so the paywall
+  /// view and its purchases record which variation the user saw
+  final String? placementFlag;
+
   /// The id purchases are recorded under and entitlements are read for.
   ///
   /// Omitting it is recommended. The paywall then uses the SDK's anonymous id
@@ -78,6 +83,7 @@ class CoproductPaywall extends StatefulWidget {
   const CoproductPaywall({
     super.key,
     required this.paywallId,
+    this.placementFlag,
     this.appUserId,
     required this.sdkKey,
     required this.platformScriptJs,
@@ -161,6 +167,7 @@ class _CoproductPaywallState extends State<CoproductPaywall> {
   // on iOS) nor the half-rendered, price-less intermediate frame.
   bool _visible = false;
   Timer? _revealTimer;
+  PaywallRuntime? _runtime;
 
   void _reveal() {
     if (!mounted || _visible) return;
@@ -176,6 +183,7 @@ class _CoproductPaywallState extends State<CoproductPaywall> {
   @override
   void dispose() {
     _revealTimer?.cancel();
+    _runtime?.close();
     super.dispose();
   }
 
@@ -183,12 +191,14 @@ class _CoproductPaywallState extends State<CoproductPaywall> {
     // Resolved before the first await, while reading the scope from initState
     // is still valid. A read, not a dependency: the id is fixed for the life
     // of this paywall
+    final scopedClient = context
+        .getInheritedWidgetOfExactType<CoproductScope>()
+        ?.client;
+    final currentClient = currentCoproductClient();
     final appUserId = resolvePaywallAppUserId(
       appUserId: widget.appUserId,
-      scopedClient: context
-          .getInheritedWidgetOfExactType<CoproductScope>()
-          ?.client,
-      currentClient: currentCoproductClient(),
+      scopedClient: scopedClient,
+      currentClient: currentClient,
     );
     if (appUserId == null) {
       widget.onLoadError?.call(
@@ -236,6 +246,9 @@ class _CoproductPaywallState extends State<CoproductPaywall> {
       }
     }
 
+    // A paywall closed while its snapshot loaded never shows, so it must not
+    // record an impression that no close would follow
+    if (!mounted) return;
     final runtime = PaywallRuntime(
       bridge: bridge,
       client: client,
@@ -279,7 +292,10 @@ class _CoproductPaywallState extends State<CoproductPaywall> {
         widget.onPurchaseError?.call(error);
       },
       onDismiss: widget.onDismiss,
+      analytics: paywallAnalyticsOf(scopedClient ?? currentClient),
+      placementFlag: widget.placementFlag,
     );
+    _runtime = runtime;
 
     final html = PaywallShellAssembler.assemble(
       bodyHtml: snapshot.html,

@@ -21,7 +21,8 @@ final RegExp _anonymousIdPattern = RegExp(
   caseSensitive: false,
 );
 
-class HttpPaywallClient implements PaywallClient, StoreProofPaywallClient {
+class HttpPaywallClient
+    implements PaywallClient, StoreProofPaywallClient, AttributedPaywallClient {
   HttpPaywallClient({
     required this.sdkKey,
     this.envSlug,
@@ -126,6 +127,28 @@ class HttpPaywallClient implements PaywallClient, StoreProofPaywallClient {
     DateTime? expiresDate,
     String? signedTransaction,
     String? purchaseToken,
+  }) => recordPurchaseWithAttribution(
+    appUserId: appUserId,
+    platform: platform,
+    storeProductId: storeProductId,
+    storeTransactionId: storeTransactionId,
+    purchaseDate: purchaseDate,
+    expiresDate: expiresDate,
+    signedTransaction: signedTransaction,
+    purchaseToken: purchaseToken,
+  );
+
+  @override
+  Future<List<Entitlement>> recordPurchaseWithAttribution({
+    required String appUserId,
+    required String platform,
+    required String storeProductId,
+    required String storeTransactionId,
+    required DateTime purchaseDate,
+    DateTime? expiresDate,
+    String? signedTransaction,
+    String? purchaseToken,
+    PurchaseAttribution? attribution,
   }) async {
     final uri = apiBaseUrl.replace(path: '/v1/purchases');
     final response = await _client.post(
@@ -134,6 +157,13 @@ class HttpPaywallClient implements PaywallClient, StoreProofPaywallClient {
       body: jsonEncode({
         'anonymous_id': appUserId,
         'platform': platform,
+        if (attribution != null) ...{
+          'paywall_id': attribution.paywallId,
+          'paywall_version': attribution.paywallVersion,
+          'presentation_id': attribution.presentationId,
+          'variation_key': attribution.variationKey,
+          'experiment_id': ?attribution.experimentId,
+        },
         'store_product_id': storeProductId,
         'transaction': {
           'store_transaction_id': storeTransactionId,

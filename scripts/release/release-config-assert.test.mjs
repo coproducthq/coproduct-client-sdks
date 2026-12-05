@@ -70,3 +70,46 @@ test('a dart package must update pubspec.yaml', () => {
   const problems = assertDryRun(out(files.filter((f) => !f.endsWith('pubspec.yaml'))), dartConfig, manifestPath);
   assert.match(problems[0], /flutter: the release PR would not update sdks\/flutter\/coproduct\/pubspec\.yaml/);
 });
+
+const iosConfig = {
+  packages: {
+    'sdks/ios': {
+      'release-type': 'simple',
+      component: 'ios',
+      'extra-files': [
+        { type: 'generic', path: 'Sources/Coproduct/SDKVersion.swift' },
+        { type: 'generic', path: 'README.md' },
+      ],
+    },
+  },
+};
+const iosOut = (lines) => updates(lines).replace('release react-native 1.0.3', 'release ios 1.0.0');
+const iosFiles = [
+  'sdks/ios/CHANGELOG.md',
+  'sdks/ios/version.txt',
+  'sdks/ios/Sources/Coproduct/SDKVersion.swift',
+  'sdks/ios/README.md',
+  manifestPath,
+];
+
+test('ios release PR passes with every file updated', () => {
+  assert.deepEqual(assertDryRun(iosOut(iosFiles), iosConfig, manifestPath), []);
+});
+
+test('ios requires CHANGELOG.md like the other packages', () => {
+  const problems = assertDryRun(
+    iosOut(iosFiles.filter((f) => !f.endsWith('CHANGELOG.md'))),
+    iosConfig,
+    manifestPath
+  );
+  assert.match(problems[0], /ios: the release PR would not update sdks\/ios\/CHANGELOG\.md/);
+});
+
+test('simple package requires version.txt', () => {
+  const problems = assertDryRun(
+    iosOut(iosFiles.filter((f) => !f.endsWith('version.txt'))),
+    iosConfig,
+    manifestPath
+  );
+  assert.match(problems[0], /ios: the release PR would not update sdks\/ios\/version\.txt/);
+});

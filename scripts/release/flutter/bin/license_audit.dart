@@ -2,32 +2,46 @@ import 'dart:io';
 
 import 'package:coproduct_release/cargo_metadata.dart';
 import 'package:coproduct_release/license_audit.dart';
+import 'package:coproduct_release/license_audit_args.dart';
 import 'package:coproduct_release/shipped_graph.dart';
 
-// dart run bin/license_audit.dart [--write]
+// dart run bin/license_audit.dart [--write] [--manifest-path <path>]
+//   [--package-dir <path>] [--policy <path>] [--targets <triple,...>]
 //
 // Audits the redistribution license of every third-party crate that
-// statically links into the six prebuilt binaries the Flutter package
-// ships, and generates NOTICE-THIRD-PARTY.md plus third_party_licenses/ from
-// the result. Without --write, verifies the committed output still matches a
-// fresh audit byte for byte and fails naming any drift. Run from
-// scripts/release/flutter.
+// statically links into the prebuilt binaries a package ships, and generates
+// NOTICE-THIRD-PARTY.md plus third_party_licenses/ from the result. Without
+// --write, verifies the committed output still matches a fresh audit byte for
+// byte and fails naming any drift. With no path or target flags it audits the
+// Flutter package's crate across its six shipped targets. Path flags are
+// relative to the repo root. Run from scripts/release/flutter.
 Future<void> main(List<String> args) async {
-  final write = args.contains('--write');
-
   final scriptDir = File.fromUri(Platform.script).parent;
   final releaseDir = scriptDir.parent; // bin -> scripts/release/flutter
   final repoRoot = releaseDir.parent.parent.parent.path; // scripts/release/flutter -> release -> scripts -> repo root
-  final pkgDir = '$repoRoot/sdks/flutter/coproduct';
-  final manifestPath = '$repoRoot/ffi/coproduct-ffi-frb/Cargo.toml';
+
+  final LicenseAuditOptions options;
+  try {
+    options = parseLicenseAuditArgs(args, repoRoot: repoRoot);
+    _requireExists(File(options.manifestPath).existsSync(), '--manifest-path', options.manifestPath);
+    _requireExists(Directory(options.packageDir).existsSync(), '--package-dir', options.packageDir);
+    _requireExists(File(options.policyPath).existsSync(), '--policy', options.policyPath);
+  } on LicenseAuditUsageError catch (e) {
+    stderr.writeln(e.message);
+    stderr.writeln(licenseAuditUsage);
+    stderr.writeln('COPRODUCT_LICENSE_STATUS pass=false');
+    exit(2);
+  }
+  final write = options.write;
+  final pkgDir = options.packageDir;
+  final manifestPath = options.manifestPath;
 
   _requireCargoAvailable();
 
   try {
-    final graph = computeShippedGraph(manifestPath: manifestPath);
+    final graph = computeShippedGraph(manifestPath: manifestPath, targets: options.targets);
     final metadata = loadCargoMetadata(manifestPath: manifestPath);
-    final policy =
-        LicensePolicy.fromJson(File('${releaseDir.path}/license-policy.json').readAsStringSync());
+    final policy = LicensePolicy.fromJson(File(options.policyPath).readAsStringSync());
     final canonicalTemplates = CanonicalLicenseTemplates.fromFiles(
       mitTemplate:
           File('${releaseDir.path}/assets/canonical-LICENSE-MIT.txt').readAsStringSync(),
@@ -54,7 +68,7 @@ Future<void> main(List<String> args) async {
       packages: inputs,
       policy: policy,
       canonicalTemplates: canonicalTemplates,
-      vendoredTexts: _readVendoredTexts(releaseDir),
+      vendoredTexts: _readVendoredTexts(options.vendoredDir),
     );
 
     if (write) {
@@ -89,8 +103,12 @@ Future<void> main(List<String> args) async {
       exit(1);
     }
 
+    // MPL-2.0 is weak copyleft, so a policy that allows it cannot claim none
+    final licenseSummary = policy.allowedLicenses.contains('MPL-2.0')
+        ? 'only allow-listed licenses (including MPL-2.0)'
+        : 'no copyleft';
     stdout.writeln(
-        'license audit clean: ${inputs.length} third-party packages, no copyleft, notices match');
+        'license audit clean: ${inputs.length} third-party packages, $licenseSummary, notices match');
     stdout.writeln('COPRODUCT_LICENSE_STATUS pass=true');
   } on ShippedGraphError catch (e) {
     stderr.writeln(e.message);
@@ -105,6 +123,12 @@ Future<void> main(List<String> args) async {
     stderr.writeln('COPRODUCT_LICENSE_STATUS pass=false');
     exit(1);
   }
+}
+
+/// Fails a path flag that does not name an existing file or directory, so a
+/// typo never audits or overwrites the wrong package
+void _requireExists(bool exists, String flag, String path) {
+  if (!exists) throw LicenseAuditUsageError('$flag does not exist: $path');
 }
 
 /// Confirms `cargo` actually resolves before trusting anything it prints, so
@@ -163,10 +187,10 @@ void _writeGenerated({required String pkgDir, required GeneratedNotices generate
 /// Upstream notices for crates that declare a license but package no license
 /// file. They are tracked rather than synthesized so the real copyright line is
 /// reproduced, which is what the licenses require
-Map<String, String> _readVendoredTexts(Directory releaseDir) {
-  // Resolved from the script's own location like every other input, so the
-  // audit behaves the same regardless of the working directory it runs from
-  final dir = Directory('${releaseDir.path}/assets/vendored');
+Map<String, String> _readVendoredTexts(String vendoredDir) {
+  // Resolved from the repo root like every path flag, so the audit behaves
+  // the same regardless of the working directory it runs from
+  final dir = Directory(vendoredDir);
   if (!dir.existsSync()) return const {};
   return {
     for (final f in dir.listSync().whereType<File>())

@@ -3,6 +3,16 @@ import 'package:coproduct/src/init_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('ffiConfigFor carries analyticsEnabled to the native config', () {
+    expect(ffiConfigFor(const CoproductConfig()).analyticsEnabled, isTrue);
+    expect(
+      ffiConfigFor(
+        const CoproductConfig(analyticsEnabled: false),
+      ).analyticsEnabled,
+      isFalse,
+    );
+  });
+
   test('identity is value-equal on the key and the normalized config', () {
     const a = InitIdentity('cpk_mob_a', CoproductConfig());
     const b = InitIdentity('cpk_mob_a', CoproductConfig());

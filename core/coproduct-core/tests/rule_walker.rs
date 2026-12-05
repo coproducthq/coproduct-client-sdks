@@ -56,6 +56,7 @@ fn premium_rule(id: &str, coverage: u32, variation: &str) -> TargetingRule {
             variation: variation.into(),
         },
         description: None,
+        bucket_by: None,
     }
 }
 
@@ -146,6 +147,7 @@ fn rule_walker_circuit_break_propagates() {
             variation: "on".into(),
         },
         description: None,
+        bucket_by: None,
     });
     let ctx = ctx_with("user_1", Some("premium"));
     assert_eq!(
@@ -161,6 +163,7 @@ fn always_rule_with_rollout(id: &str, rollout: Rollout) -> TargetingRule {
         coverage: Coverage(10_000),
         rollout,
         description: None,
+        bucket_by: None,
     }
 }
 
@@ -309,6 +312,7 @@ fn rule_walker_fails_closed_on_unknown_operator_in_later_rule() {
                 variation: "off".into(),
             },
             description: None,
+            bucket_by: None,
         },
     ]);
     let ctx = ctx_with("user_1", Some("premium"));
@@ -354,6 +358,7 @@ fn rule_walker_fails_closed_on_unknown_operator_in_referenced_segment() {
                 variation: "off".into(),
             },
             description: None,
+            bucket_by: None,
         },
     ]);
     let ctx = ctx_with("user_1", Some("premium"));

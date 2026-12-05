@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 
+import 'analytics_consent.dart';
 import 'attribute_value.dart';
 import 'client_backend.dart';
 import 'config.dart';
@@ -20,6 +21,7 @@ import 'json_value.dart';
 import 'native_bridge.dart';
 import 'paywall/coproduct_paywall.dart' show FlagReader;
 import 'paywall/http_paywall_client.dart';
+import 'paywall/paywall_analytics.dart';
 import 'platform_metadata.dart';
 import 'provider_state.dart';
 import 'rust/api.dart' as frb;
@@ -40,12 +42,14 @@ CoproductClient createClientForBackend(
   UtmStore? utmStore,
   String? Function()? anonymousId,
   IdentifySync? identifySync,
+  AnalyticsConsent? analyticsConsent,
 }) => CoproductClient._(
   backend,
   identityQueue ?? SerialQueue(),
   utmStore ?? UtmStore(),
   anonymousId,
   identifySync,
+  analyticsConsent,
 );
 
 /// The client of the running SDK, or null before `Coproduct.initialize`
@@ -54,6 +58,26 @@ CoproductClient createClientForBackend(
 /// Package-internal: exported from neither barrel. The paywall uses it to find
 /// the anonymous id when no `CoproductScope` is above it
 CoproductClient? currentCoproductClient() => Coproduct._host.currentClient;
+
+/// The paywall analytics seam of [client], or null when there is no client or
+/// its backend does not record analytics.
+///
+/// Package-internal: exported from neither barrel
+PaywallAnalytics? paywallAnalyticsOf(CoproductClient? client) =>
+    switch (client?._backend) {
+      final AnalyticsBackend backend => backend.paywallAnalytics,
+      _ => null,
+    };
+
+/// The onboarding analytics seam of [client], or null when there is no client
+/// or its backend does not record analytics.
+///
+/// Package-internal: exported from neither barrel
+FlowAnalytics? flowAnalyticsOf(CoproductClient? client) =>
+    switch (client?._backend) {
+      final AnalyticsBackend backend => backend.flowAnalytics,
+      _ => null,
+    };
 
 /// Reads flags and sets who they are evaluated for. Get one from
 /// [Coproduct.initialize], or from `CoproductTestHarness` in a widget test.
@@ -77,6 +101,7 @@ final class CoproductClient implements FlagReader {
     this._utmStore,
     this._readAnonymousId,
     this._identifySync,
+    this._analyticsConsent,
   );
 
   final CoproductClientBackend _backend;
@@ -90,6 +115,9 @@ final class CoproductClient implements FlagReader {
   final String? Function()? _readAnonymousId;
   // Null when there is nowhere to send a sign-in, as in a test harness
   final IdentifySync? _identifySync;
+  // Combines the host's switch with the tracking answer. Null in a test
+  // harness, where the host's switch goes straight to the backend
+  final AnalyticsConsent? _analyticsConsent;
   StreamSubscription<EvaluationEvent>? _evaluationSubscription;
 
   /// Reads a boolean flag.
@@ -311,6 +339,23 @@ final class CoproductClient implements FlagReader {
   /// is already in flight -- the core dedupes the overlap
   Future<void> pollNow() => _backend.pollNow();
 
+  /// Turns analytics collection on or off at runtime, for example after the
+  /// user consents.
+  ///
+  /// Collection covers paywall, onboarding and identify events. Turning it off
+  /// discards events that were waiting to send and stops every analytics
+  /// request. The starting value is [CoproductConfig.analyticsEnabled], and
+  /// the SDK does not store the choice. Turning it on still sends nothing
+  /// while the user refuses tracking on iOS, unless
+  /// [CoproductConfig.respectsTrackingAuthorization] is false
+  void setAnalyticsEnabled(bool enabled) {
+    if (_analyticsConsent case final AnalyticsConsent consent) {
+      consent.setHostEnabled(enabled);
+    } else if (_backend case final AnalyticsBackend backend) {
+      backend.setAnalyticsEnabled(enabled);
+    }
+  }
+
   /// The anonymous id captured when someone signed in, or null.
   ///
   /// Pass it to your own analytics or backend alongside the signed-in id to
@@ -482,7 +527,7 @@ final class Coproduct {
             HttpTransport(requestTimeout: requestTimeout),
         secureStore: _secureStore,
         metadataProviders: platformMetadataProviders(),
-        createClient: (handle, identityQueue, sdkKey, config) {
+        createClient: (handle, identityQueue, sdkKey, config, consent) {
           final apiBaseUrl = config.apiBaseUrl ?? defaultApiBaseUrl;
           final api = HttpPaywallClient(sdkKey: sdkKey, apiBaseUrl: apiBaseUrl);
           return createClientForBackend(
@@ -496,6 +541,7 @@ final class Coproduct {
                   .timeout(config.requestTimeout),
               onError: _reportError,
             ),
+            analyticsConsent: consent,
           );
         },
         bindForeground: appLifecycleForegroundBinder,
@@ -505,6 +551,9 @@ final class Coproduct {
         networkTypeEvents: const HostContextChannel().networkTypeEvents,
         bindNetworkResume: appLifecycleForegroundBinder,
         readUtmAttributes: UtmStore().readAttributes,
+        readTrackingAuthorization:
+            const HostContextChannel().readTrackingAuthorization,
+        bindTrackingResume: appLifecycleForegroundBinder,
       );
 
   /// Starts the SDK and returns a client for reading flags.

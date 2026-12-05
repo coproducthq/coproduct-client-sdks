@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:coproduct/src/analytics_consent.dart';
 import 'package:coproduct/src/attribute_value.dart';
 import 'package:coproduct/src/config.dart';
 import 'package:coproduct/src/errors.dart';
@@ -253,6 +254,10 @@ class _FakeBridge implements NativeBridge<_FakeHandle> {
   bool pollFinished = false;
 
   @override
+  Duration effectivePollInterval(_FakeHandle handle, Duration configured) =>
+      configured;
+
+  @override
   Future<frb.PollOutcome> pollNow(_FakeHandle handle) async {
     pollCalls++;
     if (!pollEntered.isCompleted) pollEntered.complete();
@@ -264,6 +269,13 @@ class _FakeBridge implements NativeBridge<_FakeHandle> {
 
   @override
   Future<void> shutdown(_FakeHandle handle) async => shutdownCalls++;
+
+  /// Every value the host passed to setAnalyticsEnabled, in order
+  final List<bool> analyticsEnabledCalls = [];
+
+  @override
+  void setAnalyticsEnabled(_FakeHandle handle, bool enabled) =>
+      analyticsEnabledCalls.add(enabled);
 }
 
 /// Metadata providers returning a fixed value per field.
@@ -296,6 +308,8 @@ CoproductHost<_FakeHandle, _FakeClient> _host(
   NetworkTypeEvents? networkTypeEvents,
   _RecordingForeground? networkResume,
   Future<Map<String, AttributeValue>> Function()? readUtmAttributes,
+  Future<TrackingAuthorization> Function()? readTrackingAuthorization,
+  _RecordingForeground? trackingResume,
 }) {
   return CoproductHost<_FakeHandle, _FakeClient>(
     bridge: bridge,
@@ -310,7 +324,7 @@ CoproductHost<_FakeHandle, _FakeClient> _host(
       operationTimeout: const Duration(seconds: 1),
     ),
     metadataProviders: providers ?? _providers(),
-    createClient: (h, identityQueue, sdkKey, config) {
+    createClient: (h, identityQueue, sdkKey, config, consent) {
       bridge.clientsCreated++;
       return _FakeClient(h, identityQueue);
     },
@@ -323,6 +337,8 @@ CoproductHost<_FakeHandle, _FakeClient> _host(
     bindNetworkResume: networkResume?.binder ?? (onResume) => null,
     readUtmAttributes:
         readUtmAttributes ?? () async => const <String, AttributeValue>{},
+    readTrackingAuthorization: readTrackingAuthorization,
+    bindTrackingResume: trackingResume?.binder,
   );
 }
 
@@ -789,7 +805,7 @@ void main() {
           locale: stringProvider(() async => 'en-US'),
           timezone: stringProvider(() async => 'America/New_York'),
         ),
-        createClient: (h, identityQueue, sdkKey, config) =>
+        createClient: (h, identityQueue, sdkKey, config, consent) =>
             _FakeClient(h, identityQueue),
         bindForeground: (onForeground) => null,
         reportError: (e, s) {},
@@ -830,7 +846,7 @@ void main() {
         operationTimeout: const Duration(seconds: 1),
       ),
       metadataProviders: _providers(),
-      createClient: (h, identityQueue, sdkKey, config) {
+      createClient: (h, identityQueue, sdkKey, config, consent) {
         seenKey = sdkKey;
         seenConfig = config;
         return _FakeClient(h, identityQueue);
@@ -1000,7 +1016,7 @@ void main() {
           operationTimeout: const Duration(seconds: 1),
         ),
         metadataProviders: _providers(),
-        createClient: (h, identityQueue, sdkKey, config) =>
+        createClient: (h, identityQueue, sdkKey, config, consent) =>
             throw StateError('client boom'),
         bindForeground: foreground.binder,
         reportError: (e, s) {},
@@ -2176,6 +2192,86 @@ void main() {
         bridge.lateAttributes.where((a) => a.containsKey('network_type')),
         isEmpty,
       );
+    });
+  });
+
+  group('analytics consent', () {
+    const budget = Duration(milliseconds: 50);
+
+    test(
+      'starts the core with analytics off when tracking is refused',
+      () async {
+        final bridge = _FakeBridge();
+        final host = _host(
+          bridge,
+          readTrackingAuthorization: () async => TrackingAuthorization.refused,
+        );
+        await host.initialize(
+          sdkKey: _key,
+          config: const CoproductConfig(startupTimeout: budget),
+        );
+        expect(bridge.config!.analyticsEnabled, isFalse);
+        await host.shutdown();
+      },
+    );
+
+    test(
+      'ignores a refusal when respectsTrackingAuthorization is false',
+      () async {
+        final bridge = _FakeBridge();
+        final host = _host(
+          bridge,
+          readTrackingAuthorization: () async => TrackingAuthorization.refused,
+        );
+        await host.initialize(
+          sdkKey: _key,
+          config: const CoproductConfig(
+            startupTimeout: budget,
+            respectsTrackingAuthorization: false,
+          ),
+        );
+        expect(bridge.config!.analyticsEnabled, isTrue);
+        await host.shutdown();
+      },
+    );
+
+    test('turns analytics off when a refusal is read on resume', () async {
+      final bridge = _FakeBridge();
+      final resume = _RecordingForeground();
+      var answer = TrackingAuthorization.allowed;
+      final host = _host(
+        bridge,
+        readTrackingAuthorization: () async => answer,
+        trackingResume: resume,
+      );
+      await host.initialize(
+        sdkKey: _key,
+        config: const CoproductConfig(startupTimeout: budget),
+      );
+      expect(bridge.config!.analyticsEnabled, isTrue);
+
+      answer = TrackingAuthorization.refused;
+      resume.onForeground!();
+      await pumpEventQueue();
+
+      expect(bridge.analyticsEnabledCalls, [false]);
+      await host.shutdown();
+      expect(resume.disposes, 1);
+    });
+
+    test('binds no resume listener when the host opts out', () async {
+      final bridge = _FakeBridge();
+      final resume = _RecordingForeground();
+      final host = _host(bridge, trackingResume: resume);
+      await host.initialize(
+        sdkKey: _key,
+        config: const CoproductConfig(
+          startupTimeout: budget,
+          respectsTrackingAuthorization: false,
+        ),
+      );
+      expect(resume.binds, 0);
+      await host.shutdown();
     });
   });
 }

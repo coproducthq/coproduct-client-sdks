@@ -69,3 +69,32 @@ interface PaywallClient {
     /** POST /v1/identify. Throws PaywallServerError on a non-2xx response. */
     suspend fun identify(appUserId: String, targetingKey: String)
 }
+
+/**
+ * A paywall client that can send the paywall view a purchase came from along
+ * with the store's proof. The built-in [HttpPaywallClient] implements it. A
+ * client that does not is driven through
+ * [PaywallClient.recordPurchaseWithProof], and the purchase carries no
+ * attribution.
+ *
+ * A separate interface, not a new member of [PaywallClient], so existing
+ * implementers keep compiling.
+ */
+interface AttributedPaywallClient : PaywallClient {
+    /**
+     * POST /v1/purchases with the store's proof and, when [attribution] is
+     * set, the paywall view the purchase came from. Throws
+     * [PaywallServerError] on a non-2xx response.
+     */
+    suspend fun recordPurchaseWithAttribution(
+        appUserId: String,
+        platform: String,
+        storeProductId: String,
+        storeTransactionId: String,
+        purchaseDateIso: String,
+        expiresDateIso: String?,
+        signedTransaction: String?,
+        purchaseToken: String?,
+        attribution: PurchaseAttribution?,
+    ): List<Entitlement>
+}

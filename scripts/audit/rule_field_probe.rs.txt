@@ -1,0 +1,15 @@
+use coproduct_core::snapshot::TargetingRule;
+
+#[test]
+fn a_rule_with_unknown_fields_parses() {
+    let wire = r#"{
+        "rule_id": "a1b2c3d4-e5f6-4789-a012-3456789abcde",
+        "condition": { "type": "always" },
+        "coverage": 10000,
+        "rollout": { "type": "variation", "variation": "on" },
+        "bucket_by": "anonymous_id",
+        "futureRuleField": [1, 2, 3]
+    }"#;
+    let rule: TargetingRule = serde_json::from_str(wire).unwrap();
+    assert_eq!(rule.rule_id, "a1b2c3d4-e5f6-4789-a012-3456789abcde");
+}

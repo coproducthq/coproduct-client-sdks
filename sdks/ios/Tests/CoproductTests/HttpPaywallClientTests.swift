@@ -205,6 +205,51 @@ final class HttpPaywallClientTests: XCTestCase {
         XCTAssertEqual(sentBody?["targeting_key"] as? String, "u1")
     }
 
+    private func sentPurchaseBody(attribution: PurchaseAttribution?) async throws -> [String: Any]? {
+        var sentBody: [String: Any]?
+        StubJSONURLProtocol.handler = { request in
+            sentBody = try? JSONSerialization.jsonObject(with: Self.bodyData(from: request)) as? [String: Any]
+            return (200, Data(#"{"entitlements":[]}"#.utf8))
+        }
+        _ = try await makeClient().recordPurchaseWithAttribution(
+            appUserId: "u1", platform: "IOS", storeProductId: "com.app.monthly", storeTransactionId: "t1",
+            purchaseDate: Date(timeIntervalSince1970: 0), expiresDate: nil, signedTransaction: nil, purchaseToken: nil,
+            attribution: attribution
+        )
+        return sentBody
+    }
+
+    func testRecordPurchaseWithAttributionSendsPaywallViewFields() async throws {
+        let body = try await sentPurchaseBody(attribution: PurchaseAttribution(
+            paywallId: "pw_1", paywallVersion: 4, presentationId: "pres-1", variationKey: "var-a", experimentId: "exp-1"
+        ))
+        XCTAssertEqual(body?["paywall_id"] as? String, "pw_1")
+        XCTAssertEqual(body?["paywall_version"] as? Int, 4)
+        XCTAssertEqual(body?["presentation_id"] as? String, "pres-1")
+        XCTAssertEqual(body?["variation_key"] as? String, "var-a")
+        XCTAssertEqual(body?["experiment_id"] as? String, "exp-1")
+    }
+
+    func testRecordPurchaseWithAttributionOmitsNilExperimentId() async throws {
+        let body = try await sentPurchaseBody(attribution: PurchaseAttribution(
+            paywallId: "pw_1", paywallVersion: 4, presentationId: "pres-1", variationKey: "var-a", experimentId: nil
+        ))
+        XCTAssertEqual(body?["paywall_id"] as? String, "pw_1")
+        XCTAssertNil(body?["experiment_id"])
+    }
+
+    func testRecordPurchaseWithNilAttributionOmitsEveryAttributionField() async throws {
+        let body = try await sentPurchaseBody(attribution: nil)
+        for key in ["paywall_id", "paywall_version", "presentation_id", "variation_key", "experiment_id"] {
+            XCTAssertNil(body?[key], key)
+        }
+        XCTAssertEqual(body?["anonymous_id"] as? String, "u1")
+    }
+
+    func testHttpPaywallClientAdoptsAttributedPaywallClient() {
+        XCTAssertTrue((makeClient() as PaywallClient) is AttributedPaywallClient)
+    }
+
     private static func bodyData(from request: URLRequest) -> Data {
         if let body = request.httpBody { return body }
         guard let stream = request.httpBodyStream else { return Data() }

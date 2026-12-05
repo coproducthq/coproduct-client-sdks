@@ -42,6 +42,20 @@ final class PaywallRuntime: @unchecked Sendable {
     private let onDismiss: @Sendable () -> Void
     private var snapshot: PaywallSnapshot?
 
+    /// Where the session's paywall events go. `nil` records nothing.
+    private let analytics: GuardedPaywallAnalytics?
+    /// The placement flag the paywall was resolved from, recorded on the
+    /// impression so the core can tag the view with the variation it served.
+    private let placementFlag: String?
+    private let uptimeMs: @Sendable () -> Int
+    // Guards the view state below, which taps and the view's teardown can
+    // reach from different threads. No critical section awaits.
+    private let lock = NSLock()
+    private var presentation: PaywallPresentation?
+    private var shownAtMs = 0
+    private var began = false
+    private var closed = false
+
     init(
         bridge: NativePaywallBridge,
         client: PaywallClient,
@@ -50,7 +64,10 @@ final class PaywallRuntime: @unchecked Sendable {
         setPackages: @escaping @Sendable ([String: PaywallPackageRuntime]) async -> Void,
         onPurchaseResult: @escaping @Sendable (PurchaseResult, [Entitlement]) -> Void,
         onPurchaseError: @escaping @Sendable (PaywallPurchaseError) -> Void,
-        onDismiss: @escaping @Sendable () -> Void
+        onDismiss: @escaping @Sendable () -> Void,
+        analytics: PaywallAnalytics? = nil,
+        placementFlag: String? = nil,
+        uptimeMs: @escaping @Sendable () -> Int = { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
     ) {
         self.bridge = bridge
         self.client = client
@@ -60,6 +77,9 @@ final class PaywallRuntime: @unchecked Sendable {
         self.onPurchaseResult = onPurchaseResult
         self.onPurchaseError = onPurchaseError
         self.onDismiss = onDismiss
+        self.analytics = analytics.map { GuardedPaywallAnalytics($0) }
+        self.placementFlag = placementFlag
+        self.uptimeMs = uptimeMs
     }
 
     /// Resolves a package (price plus eligible intro offer) for every cta
@@ -70,8 +90,13 @@ final class PaywallRuntime: @unchecked Sendable {
     /// instead of the slowest one. A cta with no resolvable product id, or
     /// whose `packageFor` call fails, is silently skipped -- the server never
     /// renders a price for it either.
+    ///
+    /// The first call also records the paywall impression and starts timing
+    /// the view. A later call, such as a page that finishes loading again, is
+    /// the same view and records no second impression.
     func onSnapshotLoaded(_ snapshot: PaywallSnapshot) async {
         self.snapshot = snapshot
+        beginPresentation(for: snapshot)
         let resolvable: [(packageKey: String, productId: String, kind: PackageKind)] = snapshot.content.ctas.compactMap { cta in
             guard let productId = snapshot.packages[cta.packageKey]?.iosProductId else { return nil }
             let kind = snapshot.packages[cta.packageKey]?.kind ?? .subscription
@@ -100,10 +125,14 @@ final class PaywallRuntime: @unchecked Sendable {
         guard let action = parsePaywallAction(url) else { return .navigate }
         switch action {
         case let .purchase(packageKey):
+            report("paywall_action_tapped", PaywallEventDetail(actionId: "purchase", packageKey: packageKey))
             await handlePurchase(packageKey: packageKey)
         case .restore:
+            report("paywall_action_tapped", PaywallEventDetail(actionId: "restore"))
             await handleRestore()
         case .dismiss:
+            report("paywall_action_tapped", PaywallEventDetail(actionId: "dismiss"))
+            close()
             onDismiss()
         }
         return .prevent
@@ -111,12 +140,30 @@ final class PaywallRuntime: @unchecked Sendable {
 
     private func handlePurchase(packageKey: String) async {
         guard let packageRef = snapshot?.packages[packageKey], let productId = packageRef.iosProductId else {
+            report("purchase_result", PaywallEventDetail(packageKey: packageKey, purchaseResult: "fail"))
             onPurchaseError(PaywallPurchaseError(reason: .unresolvedProduct))
             return
         }
-        guard let result = try? await bridge.purchaseForUser(productId, kind: packageRef.kind, appUserId: appUserId) else {
+        let result: PurchaseResult
+        do {
+            result = try await bridge.purchaseForUser(productId, kind: packageRef.kind, appUserId: appUserId)
+        } catch {
+            // A cancelled task is not a failed purchase, so it reports no result
+            if error is CancellationError || Task.isCancelled { return }
+            report("purchase_result", PaywallEventDetail(packageKey: packageKey, productId: productId, purchaseResult: "fail"))
             onPurchaseError(PaywallPurchaseError(reason: .networkError))
             return
+        }
+        // A pending purchase has no result yet, so it reports none
+        let storeResult: String? = switch result.outcome {
+        case .success: "success"
+        case .cancelled: "cancel"
+        case .pending: nil
+        }
+        if let storeResult {
+            report("purchase_result", PaywallEventDetail(
+                packageKey: packageKey, productId: productId, transactionId: result.transactionId, purchaseResult: storeResult
+            ))
         }
         guard result.outcome == .success else {
             onPurchaseResult(result, [])
@@ -125,15 +172,14 @@ final class PaywallRuntime: @unchecked Sendable {
 
         let entitlements: [Entitlement]
         do {
-            entitlements = try await client.recordPurchaseWithProof(
-                appUserId: appUserId,
-                platform: platform,
+            entitlements = try await record(
                 storeProductId: productId,
                 storeTransactionId: result.transactionId ?? "",
                 purchaseDate: result.purchaseDate ?? Date(),
                 expiresDate: result.expirationDate,
                 signedTransaction: result.signedTransaction,
-                purchaseToken: result.purchaseToken
+                purchaseToken: result.purchaseToken,
+                attribution: attribution
             )
         } catch let error as PaywallServerError {
             onPurchaseError(PaywallPurchaseError(reason: .serverRejected(serverCode: error.code)))
@@ -169,15 +215,16 @@ final class PaywallRuntime: @unchecked Sendable {
         var entitlements: [Entitlement] = []
         var anyRecorded = false
         for transaction in transactions {
-            guard let result = try? await client.recordPurchaseWithProof(
-                appUserId: appUserId,
-                platform: platform,
+            // Restores are not attributed: they recover an earlier purchase
+            // rather than one this paywall view produced
+            guard let result = try? await record(
                 storeProductId: transaction.productId,
                 storeTransactionId: transaction.transactionId,
                 purchaseDate: transaction.purchaseDate,
                 expiresDate: transaction.expirationDate,
                 signedTransaction: transaction.signedTransaction,
-                purchaseToken: transaction.purchaseToken
+                purchaseToken: transaction.purchaseToken,
+                attribution: nil
             ) else { continue }
             entitlements = result
             anyRecorded = true
@@ -187,5 +234,86 @@ final class PaywallRuntime: @unchecked Sendable {
             return
         }
         onPurchaseResult(PurchaseResult(outcome: .success), entitlements)
+    }
+
+    /// Sends the paywall view and the store's proof when the client can carry
+    /// them. A client written before attribution existed sends the proof
+    /// alone.
+    private func record(
+        storeProductId: String,
+        storeTransactionId: String,
+        purchaseDate: Date,
+        expiresDate: Date?,
+        signedTransaction: String?,
+        purchaseToken: String?,
+        attribution: PurchaseAttribution?
+    ) async throws -> [Entitlement] {
+        if let attribution, let attributed = client as? AttributedPaywallClient {
+            return try await attributed.recordPurchaseWithAttribution(
+                appUserId: appUserId,
+                platform: platform,
+                storeProductId: storeProductId,
+                storeTransactionId: storeTransactionId,
+                purchaseDate: purchaseDate,
+                expiresDate: expiresDate,
+                signedTransaction: signedTransaction,
+                purchaseToken: purchaseToken,
+                attribution: attribution
+            )
+        }
+        return try await client.recordPurchaseWithProof(
+            appUserId: appUserId,
+            platform: platform,
+            storeProductId: storeProductId,
+            storeTransactionId: storeTransactionId,
+            purchaseDate: purchaseDate,
+            expiresDate: expiresDate,
+            signedTransaction: signedTransaction,
+            purchaseToken: purchaseToken
+        )
+    }
+
+    private var attribution: PurchaseAttribution? {
+        guard let presentation = lock.withLock({ presentation }) else { return nil }
+        return PurchaseAttribution(
+            paywallId: presentation.paywallId,
+            paywallVersion: presentation.paywallVersion,
+            presentationId: presentation.presentationId,
+            variationKey: presentation.variationKey,
+            experimentId: presentation.experimentId
+        )
+    }
+
+    private func beginPresentation(for snapshot: PaywallSnapshot) {
+        let first = lock.withLock { () -> Bool in
+            guard !began else { return false }
+            began = true
+            shownAtMs = uptimeMs()
+            return true
+        }
+        guard first, let analytics else { return }
+        let started = analytics.beginPresentation(
+            paywallId: snapshot.paywallId, paywallVersion: snapshot.version, placementFlag: placementFlag
+        )
+        lock.withLock { presentation = started }
+    }
+
+    /// Reports `paywall_closed` once, with the time the paywall was on
+    /// screen. Safe to call more than once, and does nothing before the
+    /// impression.
+    func close() {
+        let duration: Int? = lock.withLock {
+            guard !closed, presentation != nil else { return nil }
+            closed = true
+            return max(0, uptimeMs() - shownAtMs)
+        }
+        guard let duration else { return }
+        report("paywall_closed", PaywallEventDetail(durationMs: duration))
+    }
+
+    private func report(_ eventType: String, _ detail: PaywallEventDetail) {
+        guard let analytics, let presentation = lock.withLock({ presentation }) else { return }
+        analytics.track(presentation, eventType: eventType, detail: detail)
+        analytics.flush()
     }
 }

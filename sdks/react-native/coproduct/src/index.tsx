@@ -1,6 +1,5 @@
-import RNFS from 'react-native-fs';
-
 import installer from './NativeCoproduct';
+import NativeCoproductStorage from './NativeCoproductStorage';
 import {
   default as generatedCoproduct,
   initialize as nativeInitialize,
@@ -27,6 +26,8 @@ import {
   AnonymousIdCapturingSecureStore,
   setSharedAnonymousIdSource,
 } from './anonymousId';
+import { setSharedNativeClient } from './sharedNativeClient';
+import { AnalyticsConsent } from './analyticsConsent';
 
 export { CoproductClient } from './client';
 export {
@@ -44,12 +45,31 @@ type GlobalWithCoproduct = typeof globalThis & {
 
 const coproductGlobal = globalThis as GlobalWithCoproduct;
 
-if (!coproductGlobal.__coproductRustInstalled) {
+/**
+ * What initialize rejects with when the app was built without this SDK's
+ * native code, such as in Expo Go or in a React Native app that
+ * was not rebuilt after installing the SDK.
+ */
+const NATIVE_MODULE_MISSING_MESSAGE =
+  "[coproduct] The SDK's native module is not in this build. Coproduct runs " +
+  'in a development or release build of your app, not in Expo Go or on the ' +
+  'web. In an Expo app, run "npx expo prebuild" and build with ' +
+  '"npx expo run:ios" or "npx expo run:android". In a React Native app, run ' +
+  '"pod install" in ios/ and rebuild.';
+
+// Installed at import so the generated bindings are ready before the first
+// call. Without the native module the import still succeeds, and initialize
+// rejects with NATIVE_MODULE_MISSING_MESSAGE instead, so an app whose build
+// lacks the SDK renders with its flag fallbacks rather than crashing at launch
+if (installer != null && !coproductGlobal.__coproductRustInstalled) {
   installer.installRustCrate();
   coproductGlobal.__coproductRustInstalled = true;
 }
 
-if (!coproductGlobal.__coproductRustInitialized) {
+if (
+  coproductGlobal.__coproductRustInstalled &&
+  !coproductGlobal.__coproductRustInitialized
+) {
   generatedCoproduct.initialize();
   coproductGlobal.__coproductRustInitialized = true;
 }
@@ -135,6 +155,20 @@ export type CoproductInitializeOptions = {
    */
   apiBaseUrl?: string;
   pollOnForeground?: boolean;
+  /**
+   * Send onboarding and paywall analytics events. Defaults to true. Turn it
+   * off at runtime with CoproductClient.setAnalyticsEnabled. While it is off
+   * the SDK keeps no events and makes no analytics request.
+   */
+  analyticsEnabled?: boolean;
+  /**
+   * Stop analytics events while the user has refused tracking in Apple's App
+   * Tracking Transparency prompt, or tracking is restricted on the device.
+   * Defaults to true. The SDK reads the answer and never shows the prompt. An
+   * unanswered prompt does not stop events, and a new answer takes effect
+   * when the app becomes active again. Has no effect on Android.
+   */
+  respectsTrackingAuthorization?: boolean;
   // Per-request timeout applied by the default FetchTransport. Ignored when
   // a caller supplies their own `transport`. Mirrors iOS's
   // CoproductConfig.requestTimeout (Task 9's "Interfaces" note anticipates
@@ -152,7 +186,7 @@ export class CoproductCancelledError extends Error {
 }
 
 // User agent identifying this platform wrapper to the Coproduct backend.
-const USER_AGENT = 'coproduct-rn/1.1.2'; // x-release-please-version
+const USER_AGENT = 'coproduct-rn/1.4.0'; // x-release-please-version
 
 type Stored = {
   sdkKey: string;
@@ -160,6 +194,7 @@ type Stored = {
   timer: HostTimer;
   networkMonitor: NetworkMonitor;
   locationMonitor: LocationMonitor;
+  consent: AnalyticsConsent;
 };
 
 let stored: Stored | null = null;
@@ -213,9 +248,11 @@ export class Coproduct {
     inFlight = null;
     inFlightKey = null;
     setSharedAnonymousIdSource(undefined);
+    setSharedNativeClient(undefined);
     if (!current) return;
 
     current.timer.stop();
+    current.consent.stop();
     current.networkMonitor.stop();
     current.locationMonitor.stop();
     await current.client.shutdown();
@@ -248,7 +285,9 @@ export class Coproduct {
   static async setLocationUpdateInterval(ms: number): Promise<boolean> {
     const current = stored;
     if (!current) {
-      console.warn('[coproduct] setLocationUpdateInterval called before initialize');
+      console.warn(
+        '[coproduct] setLocationUpdateInterval called before initialize'
+      );
       return false;
     }
     const granted = await requestLocationPermission();
@@ -276,9 +315,16 @@ async function runInitialize(
   options: CoproductInitializeOptions,
   claimedGeneration: number
 ): Promise<CoproductClient> {
+  if (
+    installer == null ||
+    NativeCoproductStorage == null ||
+    !coproductGlobal.__coproductRustInitialized
+  ) {
+    throw new Error(NATIVE_MODULE_MISSING_MESSAGE);
+  }
   // The cache directory is platform-sandboxed and computed automatically.
   // Developers do not pick cache locations, so no override is exposed.
-  const cacheDir = RNFS.CachesDirectoryPath;
+  const cacheDir = NativeCoproductStorage.cachesDirectoryPath();
   const transport =
     options.transport ?? new FetchTransport(options.requestTimeoutMs);
   // Wrapped so the anonymous id the core reads or writes is visible to JS;
@@ -290,6 +336,16 @@ async function runInitialize(
   const pollIntervalSecs = options.pollIntervalSecs ?? 60;
   const startupTimeoutSecs = options.startupTimeoutSecs ?? 3;
   const pollOnForeground = options.pollOnForeground ?? true;
+  // The core starts with the combined decision, so a launch after the user
+  // refused tracking never sends the events a previous launch left queued
+  const storage = NativeCoproductStorage;
+  const consent = new AnalyticsConsent({
+    hostEnabled: options.analyticsEnabled ?? true,
+    respectsTrackingAuthorization:
+      options.respectsTrackingAuthorization ?? true,
+    readTracking: () =>
+      storage.trackingAuthorization() === 'refused' ? 'refused' : 'allowed',
+  });
 
   const config: FfiConfig = {
     pollIntervalSecs: BigInt(pollIntervalSecs),
@@ -297,6 +353,7 @@ async function runInitialize(
     anonymousId: options.anonymousId,
     endpoint: options.endpoint,
     pollOnForeground,
+    analyticsEnabled: consent.isEnabled,
   };
 
   const nativeClient = await nativeInitialize(
@@ -309,11 +366,15 @@ async function runInitialize(
   ).catch((error: unknown) => {
     throw withReason(error);
   });
-  const client = new CoproductClient(nativeClient, {
-    anonymousId,
-    sdkKey,
-    apiBaseUrl: options.apiBaseUrl,
-  });
+  const client = new CoproductClient(
+    nativeClient,
+    {
+      anonymousId,
+      sdkKey,
+      apiBaseUrl: options.apiBaseUrl,
+    },
+    consent
+  );
 
   const sessionAttributes = await readSessionAttributes();
   const utmAttributes = await readUtmAttributes();
@@ -330,6 +391,10 @@ async function runInitialize(
 
   const timer = new HostTimer({
     intervalSecs: pollIntervalSecs,
+    // The core drops the interval to 2s while the held snapshot belongs to a
+    // development or staging environment.
+    currentIntervalSecs: () =>
+      Number(nativeClient.effectivePollIntervalSecs(BigInt(pollIntervalSecs))),
     pollOnForeground,
     poll: () => client.pollNow(),
   });
@@ -364,8 +429,17 @@ async function runInitialize(
     throw new CoproductCancelledError();
   }
 
-  stored = { sdkKey, client, timer, networkMonitor, locationMonitor };
+  stored = {
+    sdkKey,
+    client,
+    timer,
+    networkMonitor,
+    locationMonitor,
+    consent,
+  };
   setSharedAnonymousIdSource(anonymousId);
+  setSharedNativeClient(nativeClient);
+  consent.start((enabled) => client.applyAnalyticsEnabled(enabled));
   timer.start();
   networkMonitor.start();
 

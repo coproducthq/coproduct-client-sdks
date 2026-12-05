@@ -68,3 +68,35 @@ describe('parseOnboardingFlowGraph', () => {
     expect(screenById(graph, 'missing')).toBeUndefined();
   });
 });
+
+describe('parseOnboardingFlowGraph version', () => {
+  const base = {
+    startScreenId: 'welcome',
+    screens: [
+      {
+        id: 'welcome',
+        html: '<p>Hi</p>',
+        transitions: [],
+        defaultNext: { type: 'complete' },
+      },
+    ],
+  };
+
+  it('reads a non-negative integer version', () => {
+    expect(parseOnboardingFlowGraph({ ...base, version: 4 }).version).toBe(4);
+    expect(parseOnboardingFlowGraph({ ...base, version: 0 }).version).toBe(0);
+  });
+
+  it.each([-1, 1.5, '3', null, true, {}])(
+    'ignores a version of %p',
+    (version) => {
+      expect(
+        parseOnboardingFlowGraph({ ...base, version }).version
+      ).toBeUndefined();
+    }
+  );
+
+  it('leaves the version unset when absent', () => {
+    expect(parseOnboardingFlowGraph(base).version).toBeUndefined();
+  });
+});

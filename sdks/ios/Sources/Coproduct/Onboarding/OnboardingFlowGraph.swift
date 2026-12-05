@@ -117,10 +117,27 @@ public struct Screen: Codable, Equatable, Sendable {
 public struct OnboardingFlowGraph: Codable, Equatable, Sendable {
     public let startScreenId: String
     public let screens: [Screen]
+    /// The published version of the flow this graph came from, when the
+    /// document names one. The core records an answer only when it knows the
+    /// flow version, so the runtime notes it before reporting answers. A
+    /// non-negative integer `version` key is read, and any other value is
+    /// ignored.
+    public let version: Int?
 
-    public init(startScreenId: String, screens: [Screen]) {
+    public init(startScreenId: String, screens: [Screen], version: Int? = nil) {
         self.startScreenId = startScreenId
         self.screens = screens
+        self.version = version
+    }
+
+    private enum CodingKeys: String, CodingKey { case startScreenId, screens, version }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        startScreenId = try container.decode(String.self, forKey: .startScreenId)
+        screens = try container.decode([Screen].self, forKey: .screens)
+        let decoded = try? container.decodeIfPresent(Int.self, forKey: .version)
+        version = decoded.flatMap { $0 }.flatMap { $0 >= 0 ? $0 : nil }
     }
 
     public func screenById(_ id: String) -> Screen? {
