@@ -1,3 +1,13 @@
+# Changelog
+
+## [1.1.0](https://github.com/coproducthq/coproduct-client-sdks/compare/ios-v1.0.0...ios-v1.1.0) (2026-12-04)
+
+
+### Features
+
+* **flutter:** record paywall and onboarding analytics events ([#94](https://github.com/coproducthq/coproduct-client-sdks/issues/94)) ([6d8d1af](https://github.com/coproducthq/coproduct-client-sdks/commit/6d8d1afa170d0baff294c51e2c07f6c87c9c0901))
+* record analytics events in the iOS, Android and React Native SDKs and respect App Tracking Transparency ([#95](https://github.com/coproducthq/coproduct-client-sdks/issues/95)) ([2ce9777](https://github.com/coproducthq/coproduct-client-sdks/commit/2ce9777cc1e0480d961bec81b9d78f72d45e39ea))
+
 ## 1.0.0 - 2026-12-03
 
 The first public release of the Coproduct iOS SDK, installed with Swift Package
