@@ -82,3 +82,23 @@ installs and runs the published release, and then finishes the GitHub release.
 Developers install from the mirror with plain version tags, such as `1.0.0`. The
 pipeline, the mirror checklist, and the runbook for a bad version are in the iOS
 section of `DEVELOPMENT.md`.
+
+### Merge one release PR at a time
+
+Each release PR merge starts a Release Please run, which rebuilds every other
+open release PR from `main` as it was when the run started. Wait for that run to
+finish before merging the next release PR:
+
+```bash
+gh run list -R coproducthq/coproduct-client-sdks -w release-please.yml -L 1
+```
+
+A release PR merged while the run is still going leaves the other release PRs
+built on an older `main`. They then conflict with `main` and get no PR checks,
+and the run can open a duplicate of the release PR that just merged.
+
+To recover, close any duplicate of a release that already happened and delete
+its branch. Then change the stale release PR's description in any way.
+release-please updates a release PR only when its description would change, so
+the Release Please run started by the next merge to `main` rebuilds it from
+`main` and writes its description back.
