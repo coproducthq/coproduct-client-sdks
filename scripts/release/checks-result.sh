@@ -6,9 +6,7 @@ set -euo pipefail
 label() {
   case "$1" in
     select) echo 'Select checks' ;;
-    title) echo 'PR title' ;;
     identity) echo 'Version identity' ;;
-    core) echo 'Shared core release' ;;
     release-config) echo 'Release config' ;;
     rn-tests) echo 'React Native tests' ;;
     readme) echo 'README examples compile' ;;
