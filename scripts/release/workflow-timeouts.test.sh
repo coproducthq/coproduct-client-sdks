@@ -1154,7 +1154,10 @@ if ! pcout=$(ruby -ryaml -e '
   problems << "pull_request types are not opened, synchronize, and reopened: #{types.inspect}" unless types == %w[opened synchronize reopened]
   %w[title core].each { |name| problems << "the #{name} job belongs in pr-title.yml" if jobs.key?(name) }
   # A needs entry naming a missing job makes GitHub reject the whole workflow
-  Array((jobs["all"] || {})["needs"]).each { |name| problems << "all needs #{name}, which is not a job" unless jobs.key?(name) }
+  all_needs = Array((jobs["all"] || {})["needs"])
+  all_needs.each { |name| problems << "all needs #{name}, which is not a job" unless jobs.key?(name) }
+  # A job missing from all.needs could fail without blocking the merge
+  (jobs.keys - %w[all] - all_needs).each { |name| problems << "all does not need #{name}" }
   puts problems
 ' "$pc" 2>&1); then
   echo "FAIL $pc: could not parse: $pcout"; fails=$((fails + 1))
@@ -1381,7 +1384,8 @@ elif ! ptout=$(ruby -ryaml -e '
   problems << "the title job is not named PR title" unless (jobs["title"] || {})["name"] == "PR title"
   problems << "the core job is not named Shared core release" unless (jobs["core"] || {})["name"] == "Shared core release"
   jobs.each do |name, job|
-    %w[if timeout-minutes continue-on-error].each { |k| problems << "#{name} has #{k}" if job.key?(k) }
+    # Exact keys rule out a job-level if, needs, continue-on-error, or timeout
+    problems << "#{name} keys are not exactly name, runs-on, and steps: #{job.keys.inspect}" unless job.keys.sort == %w[name runs-on steps]
     (job["steps"] || []).each do |s|
       %w[if continue-on-error].each { |k| problems << "a #{name} step has #{k}" if s.key?(k) }
       u = s["uses"].to_s
@@ -1389,11 +1393,17 @@ elif ! ptout=$(ruby -ryaml -e '
       problems << "a #{name} run script contains ${{ }}: #{s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
     end
   end
-  # The title reaches the scripts only through env, because a fork can set it
+  # The title reaches the scripts only through env, because a fork can set it.
+  # Each run script must match exactly, so a suffix like || true cannot turn
+  # a failing check green
   title_env = "${{ github.event.pull_request.title }}"
-  { "title" => %q{scripts/release/pr-title.sh "$TITLE"}, "core" => %q{scripts/release/core-changed.sh --check "$base" "$TITLE"} }.each do |name, cmd|
-    found = ((jobs[name] || {})["steps"] || []).any? { |s| (s["env"] || {})["TITLE"] == title_env && s["run"].to_s.include?(cmd) }
-    problems << "no #{name} step runs #{cmd} with TITLE from the PR title" unless found
+  want_runs = {
+    "title" => %q{scripts/release/ci-report.sh "PR title" -- scripts/release/pr-title.sh "$TITLE"},
+    "core" => %Q{base=$(scripts/release/pr-base.sh)\nscripts/release/ci-report.sh "Shared core release" -- scripts/release/core-changed.sh --check "$base" "$TITLE"},
+  }
+  want_runs.each do |name, cmd|
+    found = ((jobs[name] || {})["steps"] || []).any? { |s| (s["env"] || {})["TITLE"] == title_env && s["run"].to_s.strip == cmd }
+    problems << "no #{name} step runs exactly #{cmd.lines.last.strip} with TITLE from the PR title" unless found
   end
   puts problems
 ' "$pt" 2>&1); then
