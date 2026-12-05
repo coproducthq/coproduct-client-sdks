@@ -1,5 +1,5 @@
 {
   "sdks/react-native/coproduct": "1.4.0",
-  "sdks/flutter/coproduct": "1.6.0",
+  "sdks/flutter/coproduct": "1.7.0",
   "sdks/ios": "1.1.0"
 }
