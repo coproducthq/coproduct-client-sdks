@@ -1148,11 +1148,18 @@ if ! pcout=$(ruby -ryaml -e '
     problems << "the isolation check does not get HEAD_REF from github.head_ref" unless (iso["env"] || {})["HEAD_REF"] == "${{ github.head_ref }}"
     problems << "the isolation check run script contains ${{ }}" if iso["run"].to_s.include?("${{")
   end
+  # An edit must not restart the full suite, so the checks that read the
+  # title live in pr-title.yml
+  types = ((wf["on"] || wf[true] || {})["pull_request"] || {})["types"]
+  problems << "pull_request types are not opened, synchronize, and reopened: #{types.inspect}" unless types == %w[opened synchronize reopened]
+  %w[title core].each { |name| problems << "the #{name} job belongs in pr-title.yml" if jobs.key?(name) }
+  # A needs entry naming a missing job makes GitHub reject the whole workflow
+  Array((jobs["all"] || {})["needs"]).each { |name| problems << "all needs #{name}, which is not a job" unless jobs.key?(name) }
   puts problems
 ' "$pc" 2>&1); then
   echo "FAIL $pc: could not parse: $pcout"; fails=$((fails + 1))
 elif [ -z "$pcout" ]; then
-  echo "ok   $pc: the iOS jobs are timed, pinned, and wired into the checks"
+  echo "ok   $pc: ignores edits, the iOS jobs are timed and pinned, and every check is wired in"
 else
   while IFS= read -r line; do echo "FAIL $pc: $line"; done <<< "$pcout"
   fails=$((fails + 1))
@@ -1351,6 +1358,50 @@ elif [ -z "$ctout" ]; then
   echo "ok   $cf: runs no PR code, scopes the App token to the push, and comments only after a push"
 else
   while IFS= read -r line; do echo "FAIL $cf: $line"; done <<< "$ctout"
+  fails=$((fails + 1))
+fi
+
+# An edit runs only the title checks. GitHub counts a skipped job or step as
+# passed, so both checks run on every event with no condition anywhere
+pt=.github/workflows/pr-title.yml
+if [ ! -f "$pt" ]; then
+  echo "FAIL $pt: does not exist"; fails=$((fails + 1))
+elif ! ptout=$(ruby -ryaml -e '
+  wf = YAML.load_file(ARGV[0])
+  problems = []
+  # Psych reads a bare on: key as true
+  want_keys = [true, "jobs", "name", "permissions"]
+  problems << "the workflow keys are not exactly name, on, permissions, and jobs: #{wf.keys.inspect}" unless wf.keys.sort_by(&:to_s) == want_keys.sort_by(&:to_s)
+  want_on = { "pull_request" => { "types" => %w[opened synchronize reopened edited] } }
+  problems << "on is not exactly #{want_on.inspect}: #{wf[true].inspect}" unless wf[true] == want_on
+  problems << "name is not PR title checks: #{wf["name"].inspect}" unless wf["name"] == "PR title checks"
+  problems << "permissions are not exactly contents: read: #{wf["permissions"].inspect}" unless wf["permissions"] == { "contents" => "read" }
+  jobs = wf["jobs"] || {}
+  problems << "the jobs are not exactly core and title: #{jobs.keys.sort.inspect}" unless jobs.keys.sort == %w[core title]
+  problems << "the title job is not named PR title" unless (jobs["title"] || {})["name"] == "PR title"
+  problems << "the core job is not named Shared core release" unless (jobs["core"] || {})["name"] == "Shared core release"
+  jobs.each do |name, job|
+    %w[if timeout-minutes continue-on-error].each { |k| problems << "#{name} has #{k}" if job.key?(k) }
+    (job["steps"] || []).each do |s|
+      %w[if continue-on-error].each { |k| problems << "a #{name} step has #{k}" if s.key?(k) }
+      u = s["uses"].to_s
+      problems << "#{name} uses an action not pinned to a full SHA: #{u}" unless u.empty? || u =~ /@[0-9a-f]{40}\z/
+      problems << "a #{name} run script contains ${{ }}: #{s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
+    end
+  end
+  # The title reaches the scripts only through env, because a fork can set it
+  title_env = "${{ github.event.pull_request.title }}"
+  { "title" => %q{scripts/release/pr-title.sh "$TITLE"}, "core" => %q{scripts/release/core-changed.sh --check "$base" "$TITLE"} }.each do |name, cmd|
+    found = ((jobs[name] || {})["steps"] || []).any? { |s| (s["env"] || {})["TITLE"] == title_env && s["run"].to_s.include?(cmd) }
+    problems << "no #{name} step runs #{cmd} with TITLE from the PR title" unless found
+  end
+  puts problems
+' "$pt" 2>&1); then
+  echo "FAIL $pt: could not parse: $ptout"; fails=$((fails + 1))
+elif [ -z "$ptout" ]; then
+  echo "ok   $pt: edits run only the title checks, which never skip"
+else
+  while IFS= read -r line; do echo "FAIL $pt: $line"; done <<< "$ptout"
   fails=$((fails + 1))
 fi
 

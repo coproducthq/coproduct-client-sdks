@@ -2,7 +2,7 @@ name: PR checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -71,15 +71,6 @@ jobs:
             scripts/release/core-changed.sh --check "$BASE_SHA" "chore: describe" | sed 's/^/- shared core: /'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  title:
-    name: PR title
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: scripts/release/ci-report.sh "PR title" -- scripts/release/pr-title.sh "$TITLE"
-
   identity:
     name: Version identity
     runs-on: ubuntu-24.04
@@ -100,19 +91,6 @@ jobs:
         run: |
           base=$(scripts/release/pr-base.sh)
           scripts/release/ci-report.sh "SDK isolation" -- scripts/release/sdk-isolation-check.sh "$base"
-
-  core:
-    name: Shared core release
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          base=$(scripts/release/pr-base.sh)
-          scripts/release/ci-report.sh "Shared core release" -- scripts/release/core-changed.sh --check "$base" "$TITLE"
 
   release-config:
     name: Release config
@@ -414,7 +392,7 @@ jobs:
   all:
     name: All checks passed
     if: always()
-    needs: [select, title, identity, core, release-config, rn-tests, readme, flutter, release-archive, ios, ios-release-archive, tooling, docs]
+    needs: [select, identity, release-config, rn-tests, readme, flutter, release-archive, ios, ios-release-archive, tooling, docs]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
