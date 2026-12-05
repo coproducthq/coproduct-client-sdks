@@ -1383,15 +1383,22 @@ elif ! ptout=$(ruby -ryaml -e '
   problems << "the jobs are not exactly core and title: #{jobs.keys.sort.inspect}" unless jobs.keys.sort == %w[core title]
   problems << "the title job is not named PR title" unless (jobs["title"] || {})["name"] == "PR title"
   problems << "the core job is not named Shared core release" unless (jobs["core"] || {})["name"] == "Shared core release"
+  # Exact keys at every level rule out an if, needs, continue-on-error, a
+  # timeout, a shell or working-directory override, extra env, and an extra
+  # step that could rewrite the script before it runs
   jobs.each do |name, job|
-    # Exact keys rule out a job-level if, needs, continue-on-error, or timeout
     problems << "#{name} keys are not exactly name, runs-on, and steps: #{job.keys.inspect}" unless job.keys.sort == %w[name runs-on steps]
-    (job["steps"] || []).each do |s|
-      %w[if continue-on-error].each { |k| problems << "a #{name} step has #{k}" if s.key?(k) }
-      u = s["uses"].to_s
-      problems << "#{name} uses an action not pinned to a full SHA: #{u}" unless u.empty? || u =~ /@[0-9a-f]{40}\z/
-      problems << "a #{name} run script contains ${{ }}: #{s["run"].to_s.lines.first}" if s["run"].to_s.include?("${{")
+    steps = job["steps"] || []
+    unless steps.length == 2
+      problems << "#{name} does not have exactly a checkout step and a check step: #{steps.length} steps"
+      next
     end
+    checkout, check = steps
+    problems << "the #{name} checkout step keys are not uses and an optional with: #{checkout.keys.inspect}" unless (checkout.keys - %w[with]) == ["uses"]
+    problems << "#{name} checks out with an action other than actions/checkout pinned to a full SHA: #{checkout["uses"]}" unless checkout["uses"].to_s =~ %r{\Aactions/checkout@[0-9a-f]{40}\z}
+    problems << "the #{name} check step keys are not exactly env and run: #{check.keys.inspect}" unless check.keys.sort == %w[env run]
+    problems << "the #{name} check step env is not exactly TITLE: #{(check["env"] || {}).keys.inspect}" unless (check["env"] || {}).keys == ["TITLE"]
+    problems << "a #{name} run script contains ${{ }}: #{check["run"].to_s.lines.first}" if check["run"].to_s.include?("${{")
   end
   # The title reaches the scripts only through env, because a fork can set it.
   # Each run script must match exactly, so a suffix like || true cannot turn
