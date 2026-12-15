@@ -724,7 +724,12 @@ package final class Instances: @unchecked Sendable {
             // The poll outcome drives the timer's next fire, so a 429 retry-after
             // and a stale back-off are honored. A deallocated client polls nothing
             guard let inner else { return .dedupedSkipped }
-            return await inner.pollNow()
+            let outcome = await inner.pollNow()
+            // Flag read and identify events have no screen of their own to send
+            // them, so each poll also sends the events that are due. The send
+            // runs apart from the timer, so a slow one never delays a poll
+            Task.detached { [weak inner] in await inner?.flushEvents() }
+            return outcome
         }
 
         // Live network classification through the injectable source seam. The

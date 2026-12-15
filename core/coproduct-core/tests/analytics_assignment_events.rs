@@ -120,10 +120,37 @@ fn experiment_flag() -> Flag {
     flag
 }
 
+fn bool_flag(key: &str) -> Flag {
+    Flag {
+        key: key.to_string(),
+        r#type: FlagType::Bool,
+        enabled: true,
+        is_paused: false,
+        variations: vec![
+            Variation {
+                key: "off".to_string(),
+                value: VariationValue::Bool(false),
+                name: None,
+            },
+            Variation {
+                key: "on".to_string(),
+                value: VariationValue::Bool(true),
+                name: None,
+            },
+        ],
+        off_variation: Some("off".to_string()),
+        fallthrough_variation: Some("on".to_string()),
+        targeting_rules: Vec::new(),
+        prerequisites: Vec::new(),
+        experiment: None,
+    }
+}
+
 fn snapshot(version: u64) -> Arc<IndexedSnapshot> {
     let mut snapshot = snapshot_with_flags(vec![
         experiment_flag(),
         string_flag("feature-copy", "v1", None),
+        bool_flag("new-checkout"),
     ]);
     snapshot.version = version;
     Arc::new(snapshot)
@@ -185,11 +212,50 @@ async fn a_placement_read_logs_one_assignment_per_snapshot_version() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_flag_no_placement_read_named_logs_nothing() {
+async fn a_plain_flag_read_logs_its_assignment_once() {
     let (client, transport, _dir) = client(CoproductConfig::default()).await;
     client.swap_snapshot_for_test(snapshot(1)).await;
     client.get_string("feature-copy".to_string(), String::new());
+    client.get_string("feature-copy".to_string(), String::new());
+    client.get_string_details("feature-copy".to_string(), String::new());
+    let events = sent_assignments(&client, &transport).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["placement_flag"], "feature-copy");
+    assert_eq!(events[0]["variation_key"], "v1");
+    assert!(events[0].get("experiment_id").is_none());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_plain_read_served_by_the_experiments_rule_carries_the_experiment_id() {
+    let (client, transport, _dir) = client(CoproductConfig::default()).await;
+    client.swap_snapshot_for_test(snapshot(1)).await;
     client.get_string("paywall-main".to_string(), String::new());
+    let events = sent_assignments(&client, &transport).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["placement_flag"], "paywall-main");
+    assert_eq!(events[0]["variation_key"], "v2");
+    assert_eq!(events[0]["experiment_id"], EXPERIMENT);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_bool_flag_read_logs_its_assignment() {
+    let (client, transport, _dir) = client(CoproductConfig::default()).await;
+    client.swap_snapshot_for_test(snapshot(1)).await;
+    assert!(client.get_bool("new-checkout".to_string(), false));
+    client.get_bool_details("new-checkout".to_string(), false);
+    let events = sent_assignments(&client, &transport).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["placement_flag"], "new-checkout");
+    assert_eq!(events[0]["variation_key"], "on");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_plain_read_that_serves_the_default_logs_nothing() {
+    let (client, transport, _dir) = client(CoproductConfig::default()).await;
+    client.swap_snapshot_for_test(snapshot(1)).await;
+    // No such flag, and a getter whose type the flag's value does not match
+    client.get_string("no-such-flag".to_string(), String::new());
+    client.get_bool("feature-copy".to_string(), false);
     assert!(sent_assignments(&client, &transport).await.is_empty());
 }
 

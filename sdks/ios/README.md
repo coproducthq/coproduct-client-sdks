@@ -521,7 +521,7 @@ You can still pass your own `appUserId`. If you do, make it a random UUID (versi
 
 ## **Analytics events**
 
-The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
+The SDK records onboarding, paywall, and flag read events so you can see funnels, paywall conversion, flag exposure, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
 
 Onboarding events:
 
@@ -538,6 +538,11 @@ Paywall events:
 * `paywall_action_tapped`, with the action `purchase`, `restore`, or `dismiss`
 * `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as one waiting on Ask to Buy, reports none
 * `paywall_closed`, with `duration_ms`
+
+Flag and identity events:
+
+* `assignment`, with the flag and the variation it served. The SDK records it the first time the app reads a flag, and again after the flag configuration changes
+* `identify`, recorded when you call `identify`, which links the install's anonymous id to your user id
 
 ### **Consent**
 
@@ -888,7 +893,7 @@ The SDK declares what it collects in a privacy manifest, `PrivacyInfo.xcprivacy`
 | Device ID | App functionality, analytics | `Coproduct.anonymousId`, the id the SDK generates for this install. Analytics events carry it |
 | User ID | App functionality, analytics | The identifier you pass to `identify`. Analytics events carry it once you set it |
 | Purchase history | App functionality | Purchases and entitlements recorded by the paywall |
-| Product interaction | Analytics | The onboarding and paywall events listed under [Analytics events](#analytics-events) |
+| Product interaction | Analytics | The onboarding, paywall, and flag read events listed under [Analytics events](#analytics-events) |
 | Coarse location | Analytics | The country Coproduct's servers record with each analytics event |
 
 Product interaction and coarse location are collected only while analytics is on. Turning it off with `analyticsEnabled`, or a user refusing App Tracking Transparency, stops both.

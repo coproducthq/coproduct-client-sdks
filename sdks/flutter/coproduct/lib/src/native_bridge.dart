@@ -44,6 +44,11 @@ abstract interface class NativeBridge<H extends Object> {
   /// Performs one network poll and reports the outcome.
   Future<frb.PollOutcome> pollNow(H handle);
 
+  /// Starts a send of the analytics events waiting on the device, without
+  /// waiting for it. The core sends only when a send is due, and a failed send
+  /// keeps the events for the next one. Never throws.
+  void flushEvents(H handle);
+
   /// The interval to wait before the next normal poll, read synchronously from
   /// core memory. The core returns 2s while the held snapshot belongs to a
   /// development or staging environment, and [configured] otherwise.
@@ -121,6 +126,16 @@ class FrbNativeBridge implements NativeBridge<frb.CoproductClientHandle> {
   @override
   Future<frb.PollOutcome> pollNow(frb.CoproductClientHandle handle) =>
       frb.pollNow(client: handle);
+
+  @override
+  void flushEvents(frb.CoproductClientHandle handle) {
+    // The catch keeps an unexpected bridge error from becoming an unhandled
+    // asynchronous error, and the try keeps one thrown before the send starts
+    // from reaching the poll that asked for it
+    try {
+      unawaited(frb.flushEvents(client: handle).catchError((Object _) {}));
+    } catch (_) {}
+  }
 
   @override
   Duration effectivePollInterval(

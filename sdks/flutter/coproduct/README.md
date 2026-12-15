@@ -751,7 +751,7 @@ being silently corrected.
 | `endpoint` | Coproduct's endpoint | `http` or `https`, with a host, and no query or fragment |
 | `pollOnForeground` | `true` | Whether returning to the foreground triggers a check for updates |
 | `apiBaseUrl` | Coproduct's API | Where `identify` reports a sign-in. `http` or `https`, with a host. Override it only to target a non-production API. The paywall does not use it |
-| `analyticsEnabled` | `true` | Whether the SDK records and sends paywall, onboarding and identify events. See [Analytics consent](#analytics-consent) |
+| `analyticsEnabled` | `true` | Whether the SDK records and sends paywall, onboarding, flag read and identify events. See [Analytics consent](#analytics-consent) |
 | `respectsTrackingAuthorization` | `true` | Whether a refused App Tracking Transparency answer stops analytics events on iOS. See [Analytics consent](#analytics-consent) |
 
 ### What startupTimeout bounds
@@ -904,7 +904,10 @@ See [doc/automatic_attributes.md](doc/automatic_attributes.md#location-attribute
 ### Analytics consent
 
 The paywall and onboarding screens record events and send them to
-`https://events.coproduct.app`, or to your `endpoint` when you set one. Pass
+`https://events.coproduct.app`, or to your `endpoint` when you set one. The SDK
+also records an `assignment` event, with the flag and the variation it served,
+the first time the app reads a flag and again after the flag configuration
+changes, and an `identify` event when you call `identify`. Pass
 `analyticsEnabled: false` to record nothing and make no analytics request, or
 call `client.setAnalyticsEnabled` at any time. Turning collection off discards
 the events waiting to send. The SDK does not store the choice, so pass your

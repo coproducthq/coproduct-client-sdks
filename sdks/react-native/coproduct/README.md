@@ -698,7 +698,7 @@ You can still pass your own `appUserId`. If you do, make it a random UUID (versi
 
 ## **Analytics events**
 
-The SDK records onboarding and paywall events so you can see funnels, paywall conversion, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
+The SDK records onboarding, paywall, and flag read events so you can see funnels, paywall conversion, flag exposure, and experiment results in the dashboard. It sends them to `https://events.coproduct.app`, or to your own `endpoint` instead when you set one.
 
 Onboarding events:
 
@@ -715,6 +715,11 @@ Paywall events:
 * `paywall_action_tapped`, with the action `purchase`, `restore`, or `dismiss`
 * `purchase_result`, with the outcome `success`, `cancel`, or `fail`. A pending purchase, such as Ask to Buy or a deferred Play purchase, reports none
 * `paywall_closed`, with `duration_ms`
+
+Flag and identity events:
+
+* `assignment`, with the flag and the variation it served. The SDK records it the first time the app reads a flag, and again after the flag configuration changes
+* `identify`, recorded when you call `identify`, which links the install's anonymous id to your user id
 
 ### **Consent**
 
