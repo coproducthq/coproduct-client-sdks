@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/coproducthq/coproduct-client-sdks/compare/react-native-v1.4.0...react-native-v1.5.0) (2026-12-16)
+
+
+### Features
+
+* log an assignment event for every flag read, and send events without a paywall or onboarding ([#109](https://github.com/coproducthq/coproduct-client-sdks/issues/109)) ([01553b7](https://github.com/coproducthq/coproduct-client-sdks/commit/01553b720f8f5b3b6a5e8dc14a66320c650f82c7))
+
 ## [1.4.0](https://github.com/coproducthq/coproduct-client-sdks/compare/react-native-v1.3.0...react-native-v1.4.0) (2026-12-04)
 
 
