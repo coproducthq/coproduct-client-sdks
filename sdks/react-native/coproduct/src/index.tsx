@@ -396,7 +396,18 @@ async function runInitialize(
     currentIntervalSecs: () =>
       Number(nativeClient.effectivePollIntervalSecs(BigInt(pollIntervalSecs))),
     pollOnForeground,
-    poll: () => client.pollNow(),
+    poll: async () => {
+      const outcome = await client.pollNow();
+      // Flag read and identify events have no screen of their own to send
+      // them, so each poll also sends the events that are due. The send is
+      // not awaited, so a slow one never delays a poll
+      try {
+        nativeClient.flushEvents().catch(() => {});
+      } catch {
+        // A send that could not start leaves the events for the next poll
+      }
+      return outcome;
+    },
   });
 
   const networkMonitor = new NetworkMonitor((networkType) => {

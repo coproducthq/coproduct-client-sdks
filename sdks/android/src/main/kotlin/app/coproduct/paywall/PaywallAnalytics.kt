@@ -188,7 +188,7 @@ class GuardedFlowAnalytics(
 // leaves the events buffered for the next one.
 private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-private fun flushInBackground(client: uniffi.coproduct_ffi_uniffi.CoproductClient) {
+internal fun flushInBackground(client: uniffi.coproduct_ffi_uniffi.CoproductClient) {
     flushScope.launch {
         try {
             client.flushEvents()

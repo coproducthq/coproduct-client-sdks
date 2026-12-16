@@ -168,7 +168,12 @@ object Coproduct {
             currentIntervalMillis = {
                 client.effectivePollIntervalSecs(config.pollIntervalSeconds.toULong()).toLong() * 1000
             },
-        ) { client.pollNow() }
+        ) {
+            // Flag read and identify events have no screen of their own to
+            // send them, so each poll also sends the events that are due. The
+            // send runs on its own scope, so a slow one never delays a poll
+            client.pollNow().also { app.coproduct.paywall.flushInBackground(client.native) }
+        }
 
         val connectivityManager =
             appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager

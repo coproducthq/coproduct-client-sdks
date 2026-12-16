@@ -5,7 +5,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// Most placement flags one install remembers. Past the cap, a host read that
-/// names the flag again still logs, but a plain read of it logs nothing
+/// names the flag again still logs, and so does a plain read that serves a
+/// variation, but a plain read that serves the caller's default logs nothing
 pub const MAX_PLACEMENT_FLAGS: usize = 64;
 /// Most sent assignments remembered for one snapshot version. Past it the set
 /// starts over, so at worst an assignment is sent twice and the server keeps both

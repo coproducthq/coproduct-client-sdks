@@ -394,7 +394,13 @@ class CoproductHost<H extends Object, C extends Object> {
             unawaited(consent.refreshTracking());
           }
           final scheduler = Scheduler(
-            poll: () => _bridge.pollNow(handle),
+            // Flag read and identify events have no screen of their own to
+            // send them, so each poll also sends the events that are due
+            poll: () async {
+              final outcome = await _bridge.pollNow(handle);
+              _bridge.flushEvents(handle);
+              return outcome;
+            },
             interval: config.pollInterval,
             // The core drops the interval to 2s while the held snapshot
             // belongs to a development or staging environment

@@ -1122,6 +1122,7 @@ impl CoproductClient {
         default_value: FlagValue,
         meta: EvalMeta,
     ) {
+        self.log_read_assignment(&flag_key, &meta);
         let event = EvaluationEvent {
             flag_key,
             flag_type,
@@ -1158,7 +1159,6 @@ impl CoproductClient {
             let ctx = ctx.with_value(FlagValue::String(value.clone()));
             fire_terminal_stages(&self.hooks, ctx, meta.error_code);
         }
-        self.log_assignment_if_placement(&key);
         self.emit_event(
             key,
             FlagType::String,
@@ -1442,7 +1442,6 @@ impl CoproductClient {
             let ctx = ctx.with_value(FlagValue::String(details.value.clone()));
             fire_terminal_stages(&self.hooks, ctx, meta.error_code);
         }
-        self.log_assignment_if_placement(&key);
         self.emit_event(
             key,
             FlagType::String,
@@ -2298,19 +2297,24 @@ impl CoproductClient {
             .unwrap_or_else(|| DEFAULT_VARIATION_KEY.to_string());
         let experiment_id = served
             .zip(meta.rule_id)
-            .and_then(|(served, rule_id)| {
-                let snapshot = self.current_snapshot()?;
-                let experiment = snapshot.flags.get(flag_key)?.experiment_info()?;
-                let participant = experiment.rule_id == rule_id
-                    && experiment
-                        .arm_variation_keys
-                        .iter()
-                        .any(|key| *key == served);
-                participant.then_some(experiment.id)
-            })
-            .and_then(|id| uuid::Uuid::parse_str(&id).ok())
-            .map(|id| id.to_string());
+            .and_then(|(served, rule_id)| self.experiment_id_for(flag_key, &served, &rule_id));
         (variation, experiment_id)
+    }
+
+    /// The id of the flag's experiment when `rule_id` is the experiment's own
+    /// rule and `served` is one of its arms. An id that is not a UUID is ignored
+    fn experiment_id_for(&self, flag_key: &str, served: &str, rule_id: &str) -> Option<String> {
+        let snapshot = self.current_snapshot()?;
+        let experiment = snapshot.flags.get(flag_key)?.experiment_info()?;
+        let participant = experiment.rule_id == rule_id
+            && experiment
+                .arm_variation_keys
+                .iter()
+                .any(|key| *key == served);
+        participant
+            .then_some(experiment.id)
+            .and_then(|id| uuid::Uuid::parse_str(&id).ok())
+            .map(|id| id.to_string())
     }
 
     /// Note that the host read `flag_key` to choose the onboarding flow or
@@ -2333,6 +2337,24 @@ impl CoproductClient {
         self.log_assignment(flag_key, &variation_key, experiment_id);
     }
 
+    /// Log `assignment` for a host read through a typed getter. Every flag that
+    /// served a variation logs, once per snapshot version. A read that served
+    /// the caller's default logs only when a placement read named the flag
+    fn log_read_assignment(&self, flag_key: &str, meta: &EvalMeta) {
+        if !self.analytics.is_enabled() {
+            return;
+        }
+        let Some(served) = meta.variant.as_deref() else {
+            self.log_assignment_if_placement(flag_key);
+            return;
+        };
+        let variation_key = bounded(served).unwrap_or_else(|| DEFAULT_VARIATION_KEY.to_string());
+        self.log_assignment_with(flag_key, &variation_key, || {
+            let rule_id = meta.rule_id.as_deref()?;
+            self.experiment_id_for(flag_key, served, rule_id)
+        });
+    }
+
     /// Log `assignment` for a host read of a flag a placement read named
     fn log_assignment_if_placement(&self, flag_key: &str) {
         if !self.analytics.is_enabled() || !self.analytics.assignments().is_placement(flag_key) {
@@ -2342,10 +2364,20 @@ impl CoproductClient {
         self.log_assignment(flag_key, &variation_key, experiment_id);
     }
 
+    fn log_assignment(&self, flag_key: &str, variation_key: &str, experiment_id: Option<String>) {
+        self.log_assignment_with(flag_key, variation_key, || experiment_id);
+    }
+
     /// Queue `assignment` unless this install already sent it for this flag,
     /// variation and snapshot version. Nothing is logged without a snapshot,
-    /// because the read served the caller's default and not an arm
-    fn log_assignment(&self, flag_key: &str, variation_key: &str, experiment_id: Option<String>) {
+    /// because the read served the caller's default and not an arm. The
+    /// experiment id is worked out only for an assignment that is sent
+    fn log_assignment_with(
+        &self,
+        flag_key: &str,
+        variation_key: &str,
+        experiment_id: impl FnOnce() -> Option<String>,
+    ) {
         if self.is_shutdown() || !self.analytics.is_enabled() {
             return;
         }
@@ -2373,7 +2405,7 @@ impl CoproductClient {
         let mut event = self.stamped(event_type::ASSIGNMENT);
         event.placement_flag = Some(placement_flag);
         event.variation_key = bounded(variation_key);
-        event.experiment_id = experiment_id;
+        event.experiment_id = experiment_id();
         self.analytics.track(event);
     }
 

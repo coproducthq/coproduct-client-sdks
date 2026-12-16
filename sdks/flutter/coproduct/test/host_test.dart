@@ -257,6 +257,11 @@ class _FakeBridge implements NativeBridge<_FakeHandle> {
   Duration effectivePollInterval(_FakeHandle handle, Duration configured) =>
       configured;
 
+  int flushCalls = 0;
+
+  @override
+  void flushEvents(_FakeHandle handle) => flushCalls++;
+
   @override
   Future<frb.PollOutcome> pollNow(_FakeHandle handle) async {
     pollCalls++;
