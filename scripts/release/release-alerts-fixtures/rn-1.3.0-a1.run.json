@@ -1,0 +1,1 @@
+{"actor":{"id":345134390},"conclusion":"failure","event":"workflow_dispatch","head_branch":"react-native-v1.3.0","html_url":"https://github.com/coproducthq/coproduct-client-sdks/actions/runs/45204698592","id":45204698592,"path":".github/workflows/publish.yml","run_attempt":1}

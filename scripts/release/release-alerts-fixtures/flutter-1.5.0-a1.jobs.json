@@ -1,0 +1,175 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "name": "Resolve the commit",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run echo \"sha=$(git rev-parse HEAD)\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "conclusion": "success",
+      "name": "Decide the run mode",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run node scripts/release/flutter/release-mode.mjs | tee -a \"$GITHUB_OUTPUT\""
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Say this run only checks"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "conclusion": "cancelled",
+      "name": "Build, seal, and check the package",
+      "steps": []
+    },
+    {
+      "conclusion": "skipped",
+      "name": "Verify the package publish would upload",
+      "steps": []
+    },
+    {
+      "conclusion": "skipped",
+      "name": "Gates (${{ matrix.group }})",
+      "steps": []
+    },
+    {
+      "conclusion": "skipped",
+      "name": "Publish to pub.dev",
+      "steps": []
+    },
+    {
+      "conclusion": "failure",
+      "name": "Result",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Decide what happens to the draft release"
+        },
+        {
+          "conclusion": "success",
+          "name": "Record the gates left to the local run"
+        },
+        {
+          "conclusion": "failure",
+          "name": "Run printf '%s' \"$NEEDS\" | scripts/release/checks-result.sh"
+        },
+        {
+          "conclusion": "success",
+          "name": "Record the final state"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "conclusion": "skipped",
+      "name": "Confirm pub.dev serves the sealed files",
+      "steps": []
+    },
+    {
+      "conclusion": "skipped",
+      "name": "Publish the GitHub release",
+      "steps": []
+    },
+    {
+      "conclusion": "skipped",
+      "name": "Release the docs",
+      "steps": []
+    },
+    {
+      "conclusion": "success",
+      "name": "Mark the release not published",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run gh release edit \"$GITHUB_REF_NAME\" -R \"$GITHUB_REPOSITORY\" --title \"flutter: v$VERSION (not published)\""
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    }
+  ]
+}

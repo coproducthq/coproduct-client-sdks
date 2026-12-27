@@ -1,0 +1,238 @@
+name: Release alerts
+
+# Opens a GitHub issue and posts to Slack when a release run fails, and closes
+# the issue when a later run of the same release succeeds. It reads the run
+# through the API and never checks out or runs anything from it. A dispatch
+# replays a past run with "[test]" in the title
+on:
+  workflow_run:
+    workflows: ["Publish", "Publish Flutter", "Publish iOS", "Release Please"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      test_run_id:
+        description: The id of a past run to replay
+        type: string
+        required: true
+      test_attempt:
+        description: The attempt number of that run
+        type: string
+        required: true
+
+permissions:
+  issues: write
+  actions: read
+
+# Keyed on the watched run, so the watcher for a re-run waits for the one for
+# the previous attempt and a close can't overtake its open
+concurrency:
+  group: release-alerts-${{ github.event.workflow_run.id || inputs.test_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    name: Decide and record the alert
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      issue_number: ${{ steps.issue.outputs.issue_number }}
+      slack_payload: ${{ steps.issue.outputs.slack_payload }}
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id || inputs.test_run_id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.test_attempt }}
+      TITLE_PREFIX: ${{ github.event_name == 'workflow_dispatch' && '[test] ' || '' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Read the run
+        shell: bash
+        run: |
+          attempt="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
+          gh api "$attempt" \
+            --jq '{id, run_attempt, path, actor: {id: .actor.id}, head_branch, event, conclusion, html_url}' \
+            > "$RUNNER_TEMP/run.json"
+          gh api --paginate "$attempt/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' \
+            | jq -s '{jobs: .}' > "$RUNNER_TEMP/jobs.json"
+
+      # scripts/release/release-alerts.test.sh runs this script as written
+      - id: decide
+        name: Decide what to post
+        shell: bash
+        env:
+          RUN_FILE: ${{ runner.temp }}/run.json
+          JOBS_FILE: ${{ runner.temp }}/jobs.json
+        run: |
+          emit() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          nothing() { emit action none; exit 0; }
+          field() { jq -r "$1" "$RUN_FILE"; }
+
+          # Writes the issue body from stdin, and the Slack text as the heading
+          # plus that body. Slack reads <...> as links and mentions, so &, <,
+          # and > are escaped in everything sent to it
+          post() { # post <alert|resolve> <Slack heading>
+            cat > "$RUNNER_TEMP/$1-body.md"
+            { printf '%s\n\n' "$2"; cat "$RUNNER_TEMP/$1-body.md"; } \
+              | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' \
+              > "$RUNNER_TEMP/$1-slack.txt"
+            emit action "$1"
+            emit title "$title"
+          }
+
+          alert() { # alert <what happened>
+            local failed listed
+            failed=$(jq -r '.jobs[]
+              | select(.conclusion | IN("success", "skipped", "neutral") | not)
+              | .name | select(. != "Result")' "$JOBS_FILE")
+            listed='- none reported'
+            if [ -n "$failed" ]; then
+              # shellcheck disable=SC2016
+              listed=$(printf '%s\n' "$failed" | sed 's/.*/- `&`/')
+            fi
+            {
+              printf '%s\n\n' "$1"
+              printf 'Run (attempt %s): %s\n\n' "$(field .run_attempt)" "$(field .html_url)"
+              printf 'Failed jobs:\n%s\n\n' "$listed"
+              printf 'Runbook: %s\n' "$runbook"
+              if [ "$failed" = 'Release the docs' ]; then
+                printf '\n%s\n' 'The package was published. Only the docs failed. The usual cause is the docs site deploy. Re-run this job once that deploy passes.'
+              fi
+            } | post alert "$title"
+            exit 0
+          }
+
+          resolve() {
+            printf 'Released. A later run of this release succeeded.\n\nRun (attempt %s): %s\n' \
+              "$(field .run_attempt)" "$(field .html_url)" \
+              | post resolve "Resolved: $title"
+            exit 0
+          }
+
+          branch=$(field .head_branch)
+          conclusion=$(field .conclusion)
+
+          case "$(field .path)" in
+            .github/workflows/publish.yml | .github/workflows/publish-flutter.yml | .github/workflows/publish-ios.yml)
+              # Only the release App's runs on a release tag are releases
+              tag='^(react-native|flutter|ios)-v[0-9]+\.[0-9]+\.[0-9]+$'
+              [ "$(field .actor.id)" = 345134390 ] || nothing
+              [[ $branch =~ $tag ]] || nothing
+              package=${branch%-v*}
+              title="${TITLE_PREFIX}$package ${branch##*-v} release failed"
+              case $package in
+                react-native) runbook='"When a React Native release goes wrong" in DEVELOPMENT.md' ;;
+                flutter) runbook='"When a Flutter release goes wrong" in DEVELOPMENT.md' ;;
+                ios) runbook="the iOS section's \"When a job fails\" in DEVELOPMENT.md" ;;
+              esac
+
+              mode_job=$(jq -r '[.jobs[] | select(.name == "Decide the run mode")][0].conclusion // ""' "$JOBS_FILE")
+              mode_step=$(jq -r '[.jobs[] | select(.name == "Decide the run mode") | .steps[]
+                | select(.name == "Say this run only checks")][0].conclusion // ""' "$JOBS_FILE")
+              # The step is also skipped when the mode job fails early, so
+              # "skipped" means release mode only once the job succeeded
+              if [ "$mode_job" != success ]; then
+                alert 'The release run did not get through "Decide the run mode".'
+              fi
+              case $mode_step in
+                success) alert 'The run ran checks-only, so nothing was published.' ;;
+                skipped)
+                  [ "$conclusion" = success ] && resolve
+                  alert 'The release run did not succeed.'
+                  ;;
+                *) alert 'The run mode could not be read, so check whether anything was published.' ;;
+              esac
+              ;;
+            .github/workflows/release-please.yml)
+              # The event check keeps out a fork PR's run of an edited copy of
+              # the file from a fork branch named main
+              [ "$branch" = main ] || nothing
+              case "$(field .event)" in
+                push | workflow_dispatch) ;;
+                *) nothing ;;
+              esac
+              # A pending run that a newer one replaces ends cancelled
+              case $conclusion in
+                success | skipped | neutral | cancelled) nothing ;;
+              esac
+              title="${TITLE_PREFIX}Release Please failed on main"
+              runbook='"Merge one release PR at a time" in RELEASING.md'
+              alert 'The Release Please run on main did not succeed.'
+              ;;
+            *) nothing ;;
+          esac
+
+      # Lists issues through REST because search lags behind new issues
+      - id: issue
+        name: Open, update, or close the issue
+        if: steps.decide.outputs.action != 'none'
+        shell: bash
+        env:
+          ACTION: ${{ steps.decide.outputs.action }}
+          TITLE: ${{ steps.decide.outputs.title }}
+        run: |
+          match=$(gh api --paginate "repos/$GH_REPO/issues?labels=release-failure&state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null) | {number, title, html_url}' \
+            | jq -sc --arg title "$TITLE" 'map(select(.title == $title)) | .[0] // empty')
+          number=$(jq -r '.number' <<< "$match")
+          url=$(jq -r '.html_url' <<< "$match")
+
+          if [ "$ACTION" = alert ]; then
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body-file "$RUNNER_TEMP/alert-body.md"
+            else
+              url=$(gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/alert-body.md" \
+                --label release-failure --assignee nathankrishnan --assignee basil-coproduct)
+              number=${url##*/}
+            fi
+          else
+            # Nothing to resolve means nothing to post
+            [ -n "$number" ] || exit 0
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/resolve-body.md"
+            gh issue close "$number"
+          fi
+
+          text=$(cat "$RUNNER_TEMP/$ACTION-slack.txt")
+          payload=$(jq -cn --arg text "$text"$'\n\n'"Issue: $url" '{text: $text}')
+          printf 'issue_number=%s\nslack_payload=%s\n' "$number" "$payload" >> "$GITHUB_OUTPUT"
+
+  slack:
+    name: Post to Slack
+    needs: alert
+    # always() so a timed-out alert job still reaches Slack, and a watcher run cancelled by hand also posts
+    if: always() && (needs.alert.result != 'success' || needs.alert.outputs.slack_payload != '')
+    runs-on: ubuntu-24.04
+    # deployment: false uses the environment's secret and branch policy
+    # without adding a deployment on every run
+    environment:
+      name: sdk-release-alerts
+      deployment: false
+    timeout-minutes: 5
+    steps:
+      - name: Post to Slack
+        shell: bash
+        env:
+          WEBHOOK: ${{ secrets.SLACK_SDK_RELEASE_ALERTS_WEBHOOK }}
+          PAYLOAD: ${{ needs.alert.outputs.slack_payload }}
+          ISSUE: ${{ needs.alert.outputs.issue_number }}
+          ALERT_RESULT: ${{ needs.alert.result }}
+          WATCHER_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WATCHED_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id || inputs.test_run_id }}
+          TITLE_PREFIX: ${{ github.event_name == 'workflow_dispatch' && '[test] ' || '' }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$ALERT_RESULT" != success ]; then
+            text="${TITLE_PREFIX}The release alerts watcher failed: $WATCHER_URL"$'\n'"Watched run: $WATCHED_URL"
+            PAYLOAD=$(jq -cn --arg text "$text" '{text: $text}')
+          fi
+          if ! code=$(curl -sS --fail-with-body -o "$RUNNER_TEMP/slack.out" -w '%{http_code}' \
+              -H 'Content-Type: application/json' --data "$PAYLOAD" "$WEBHOOK"); then
+            # The issue is public, so only the status and Slack's short error
+            # code go into the comment
+            reply=$(cat "$RUNNER_TEMP/slack.out" 2>/dev/null || true)
+            [[ $reply =~ ^[a-z_]{1,40}$ ]] || reply=error
+            if [ -n "$ISSUE" ]; then
+              gh issue comment "$ISSUE" --body "Slack post failed: $code $reply"
+            fi
+            exit 1
+          fi
