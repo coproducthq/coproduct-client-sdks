@@ -47,6 +47,9 @@ jobs:
       - name: Read the run
         shell: bash
         run: |
+          # A dispatch types these, and they must not steer the API path
+          [[ $RUN_ID =~ ^[0-9]+$ && $RUN_ATTEMPT =~ ^[0-9]+$ ]] \
+            || { echo "The run id and attempt must be numbers" >&2; exit 1; }
           attempt="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
           gh api "$attempt" \
             --jq '{id, run_attempt, path, actor: {id: .actor.id}, head_branch, event, conclusion, html_url}' \

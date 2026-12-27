@@ -84,9 +84,9 @@ rp_runbook='"Merge one release PR at a time" in RELEASING.md'
 check rn-1.3.0-a1 alert 'react-native 1.3.0 release failed' \
   'has:Native x86_64-apple-ios' "has:$rn_runbook" "has:$runs/45204698592" "lacks:$docs_line" 'lacks:Result'
 check rn-1.4.0-a1 alert 'react-native 1.4.0 release failed' \
-  'has:`Android build react-native`' 'has:attempt 1' "has:$runs/47462003269" \
+  'has:`Android build react-native`' 'has:(attempt 1):' "has:$runs/47462003269" \
   'lacks:Result' 'lacks:react-native-floor' 'lacks:Publish to npm' "lacks:$docs_line"
-check rn-1.4.0-a2 resolve 'react-native 1.4.0 release failed' "has:$runs/47462003269" 'has:attempt 2'
+check rn-1.4.0-a2 resolve 'react-native 1.4.0 release failed' "has:$runs/47462003269" 'has:(attempt 2):'
 check rn-1.5.0-a1 alert 'react-native 1.5.0 release failed' "has:$docs_line"
 check ios-1.2.0-a1 alert 'ios 1.2.0 release failed' "has:$docs_line" "has:$ios_runbook"
 check ios-1.2.0-a2 resolve 'ios 1.2.0 release failed'
