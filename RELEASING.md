@@ -83,6 +83,12 @@ Developers install from the mirror with plain version tags, such as `1.0.0`. The
 pipeline, the mirror checklist, and the runbook for a bad version are in the iOS
 section of `DEVELOPMENT.md`.
 
+A failed release opens a `release-failure` issue assigned to the maintainers and
+posts to the team's alerts channel. The issue links the run and the runbook
+section, and it closes on its own when a later run of the same release succeeds.
+A failed Release Please run on `main` alerts the same way, but its issue is
+closed by hand once the release PRs are healthy.
+
 ### Merge one release PR at a time
 
 Each release PR merge starts a Release Please run, which rebuilds every other
