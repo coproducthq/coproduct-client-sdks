@@ -1448,8 +1448,10 @@ elif ! raout=$(ruby -ryaml -e '
   problems << "the slack job if is not exactly #{want_if}: #{(jobs["slack"] || {})["if"]}" unless (jobs["slack"] || {})["if"] == want_if
   want_env = { "name" => "sdk-release-alerts", "deployment" => false }
   problems << "the slack job environment is not exactly #{want_env.inspect}: #{(jobs["slack"] || {})["environment"].inspect}" unless (jobs["slack"] || {})["environment"] == want_env
+  problems << "the slack job does not need exactly alert: #{(jobs["slack"] || {})["needs"].inspect}" unless Array((jobs["slack"] || {})["needs"]) == ["alert"]
   jobs.each do |name, job|
     problems << "the #{name} job sets permissions" if job.key?("permissions")
+    problems << "the #{name} job calls a reusable workflow" if job.key?("uses")
     problems << "the #{name} job has an environment, which only slack may" if name != "slack" && job.key?("environment")
     (job["steps"] || []).each do |step|
       label = step["name"] || step["id"] || step["uses"]
@@ -1457,19 +1459,24 @@ elif ! raout=$(ruby -ryaml -e '
       problems << "#{name} step #{label} has ${{ in its run script" if step["run"].to_s.include?("${{")
     end
   end
-  # Every place that reads the webhook, or any expression over secrets
+  # The only expression over secrets is the webhook in the posting step, so no
+  # other secret can reach the post
+  steps = (jobs["slack"] || {})["steps"] || []
+  at = steps.index { |s| s["name"] == "Post to Slack" }
+  hook = at && (steps[at]["env"] || {})["WEBHOOK"]
+  want_hook = "${{ secrets.SLACK_SDK_RELEASE_ALERTS_WEBHOOK }}"
+  problems << "the Post to Slack WEBHOOK is not exactly #{want_hook}: #{hook.inspect}" unless hook == want_hook
   reads = []
   walk = lambda do |node, path|
     case node
     when Hash then node.each { |k, v| walk.(v, path + [k]) }
     when Array then node.each_with_index { |v, i| walk.(v, path + [i]) }
-    else reads << path.join(".") if node.to_s =~ /SLACK_SDK_RELEASE_ALERTS_WEBHOOK|\$\{\{[^}]*\bsecrets\b/
+    else reads << path.join(".") if node.to_s =~ /SLACK_SDK_RELEASE_ALERTS_WEBHOOK|\$\{\{.*\bsecrets\b/m
     end
   end
   walk.(wf, [])
-  outside = reads.reject { |r| r =~ /\Ajobs\.slack\.(steps\.\d+\.)?env\./ }
-  problems << "a secret is read outside the slack env: #{outside.join(", ")}" unless outside.empty?
-  problems << "the slack env does not read the webhook secret" if reads == outside
+  outside = reads - ["jobs.slack.steps.#{at}.env.WEBHOOK"]
+  problems << "a secret is read outside the Post to Slack WEBHOOK: #{outside.join(", ")}" unless outside.empty?
   names = ARGV[1..].map { |f| YAML.load_file(f)["name"] }
   problems << "the watched names #{watched.inspect} are not the workflow names #{names.inspect}" unless watched == names
   # The alert job reads these names from a run to tell what happened
