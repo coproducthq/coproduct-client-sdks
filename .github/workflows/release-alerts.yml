@@ -164,6 +164,10 @@ jobs:
             *) nothing ;;
           esac
 
+          # Every rule above exits, so reaching here is a bug, and failing reaches Slack as a watcher failure
+          echo "No rule matched this run" >&2
+          exit 1
+
       # Lists issues through REST because search lags behind new issues
       - id: issue
         name: Open, update, or close the issue
