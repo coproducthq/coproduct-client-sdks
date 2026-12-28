@@ -1,0 +1,1 @@
+{"actor":{"id":345134390},"conclusion":"failure","event":"workflow_dispatch","head_branch":"flutter-v1.5.0","html_url":"https://github.com/coproducthq/coproduct-client-sdks/actions/runs/44115009440","id":44115009440,"path":".github/workflows/publish-flutter.yml","run_attempt":1}

@@ -1,0 +1,62 @@
+{
+  "jobs": [
+    {
+      "conclusion": "failure",
+      "name": "Release PRs and publish dispatch",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "failure",
+          "name": "Run googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "success",
+          "name": "Start publish.yml on the release tag"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Start publish-flutter.yml on the release tag"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Start publish-ios.yml on the release tag"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Refuse a manual tag no publish workflow takes"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    }
+  ]
+}

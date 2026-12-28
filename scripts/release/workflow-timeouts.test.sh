@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 fails=0
-for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml; do
+for wf in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml .github/workflows/release-alerts.yml; do
   if ! missing=$(ruby -ryaml -e '
     wf = YAML.load_file(ARGV[0])
     puts wf["jobs"].reject { |_, j| j.key?("timeout-minutes") }.keys
@@ -870,8 +870,8 @@ fi
 
 # Only these secrets exist for the release workflows, so any other name reads
 # as empty and fails at run time instead of here
-allowed=' RELEASE_APP_CLIENT_ID RELEASE_APP_KEY DISPATCH_APP_CLIENT_ID DISPATCH_APP_KEY SDK_CORE_TRIGGER_APP_CLIENT_ID SDK_CORE_TRIGGER_APP_KEY GITHUB_TOKEN '
-for f in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml; do
+allowed=' RELEASE_APP_CLIENT_ID RELEASE_APP_KEY DISPATCH_APP_CLIENT_ID DISPATCH_APP_KEY SDK_CORE_TRIGGER_APP_CLIENT_ID SDK_CORE_TRIGGER_APP_KEY SLACK_SDK_RELEASE_ALERTS_WEBHOOK GITHUB_TOKEN '
+for f in .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml .github/workflows/core-trigger.yml .github/workflows/release-alerts.yml; do
   if [ ! -f "$f" ]; then
     echo "FAIL $f: does not exist"; fails=$((fails + 1)); continue
   fi
@@ -1419,6 +1419,87 @@ elif [ -z "$ptout" ]; then
   echo "ok   $pt: edits run only the title checks, which never skip"
 else
   while IFS= read -r line; do echo "FAIL $pt: $line"; done <<< "$ptout"
+  fails=$((fails + 1))
+fi
+
+# A release failure alerts only while this shape holds: the watcher hears every
+# release workflow, a failed alert job still reaches Slack, run data never
+# reaches a shell as text, and the names it reads from a run still exist
+ra=.github/workflows/release-alerts.yml
+if [ ! -f "$ra" ]; then
+  echo "FAIL $ra: does not exist"; fails=$((fails + 1))
+elif ! raout=$(ruby -ryaml -e '
+  wf = YAML.load_file(ARGV[0])
+  q = "\x27"
+  problems = []
+  watched = ["Publish", "Publish Flutter", "Publish iOS", "Release Please"]
+  # Psych reads a bare on: key as true
+  on = wf["on"] || wf[true] || {}
+  problems << "on is not exactly workflow_run and workflow_dispatch: #{on.keys.inspect}" unless on.keys.sort == %w[workflow_dispatch workflow_run]
+  want_run = { "workflows" => watched, "types" => ["completed"] }
+  problems << "workflow_run is not exactly #{want_run.inspect}: #{on["workflow_run"].inspect}" unless on["workflow_run"] == want_run
+  dispatch = on["workflow_dispatch"] || {}
+  inputs = dispatch["inputs"] || {}
+  problems << "workflow_dispatch inputs are not exactly test_run_id and test_attempt: #{inputs.keys.inspect}" unless dispatch.keys == ["inputs"] && inputs.keys.sort == %w[test_attempt test_run_id]
+  want_perms = { "issues" => "write", "actions" => "read" }
+  problems << "top-level permissions are not exactly #{want_perms.inspect}: #{wf["permissions"].inspect}" unless wf["permissions"] == want_perms
+  jobs = wf["jobs"] || {}
+  want_if = "always() && (needs.alert.result != #{q}success#{q} || needs.alert.outputs.slack_payload != #{q}#{q})"
+  problems << "the slack job if is not exactly #{want_if}: #{(jobs["slack"] || {})["if"]}" unless (jobs["slack"] || {})["if"] == want_if
+  want_env = { "name" => "sdk-release-alerts", "deployment" => false }
+  problems << "the slack job environment is not exactly #{want_env.inspect}: #{(jobs["slack"] || {})["environment"].inspect}" unless (jobs["slack"] || {})["environment"] == want_env
+  problems << "the slack job does not need exactly alert: #{(jobs["slack"] || {})["needs"].inspect}" unless Array((jobs["slack"] || {})["needs"]) == ["alert"]
+  jobs.each do |name, job|
+    problems << "the #{name} job sets permissions" if job.key?("permissions")
+    problems << "the #{name} job calls a reusable workflow" if job.key?("uses")
+    problems << "the #{name} job has an environment, which only slack may" if name != "slack" && job.key?("environment")
+    (job["steps"] || []).each do |step|
+      label = step["name"] || step["id"] || step["uses"]
+      problems << "#{name} step #{label} uses an action: #{step["uses"]}" if step.key?("uses")
+      problems << "#{name} step #{label} has ${{ in its run script" if step["run"].to_s.include?("${{")
+    end
+  end
+  # The only expression over secrets is the webhook in the posting step, so no
+  # other secret can reach the post
+  steps = (jobs["slack"] || {})["steps"] || []
+  at = steps.index { |s| s["name"] == "Post to Slack" }
+  hook = at && (steps[at]["env"] || {})["WEBHOOK"]
+  want_hook = "${{ secrets.SLACK_SDK_RELEASE_ALERTS_WEBHOOK }}"
+  problems << "the Post to Slack WEBHOOK is not exactly #{want_hook}: #{hook.inspect}" unless hook == want_hook
+  reads = []
+  walk = lambda do |node, path|
+    case node
+    when Hash then node.each { |k, v| walk.(v, path + [k]) }
+    when Array then node.each_with_index { |v, i| walk.(v, path + [i]) }
+    else reads << path.join(".") if node.to_s =~ /SLACK_SDK_RELEASE_ALERTS_WEBHOOK|\$\{\{.*\bsecrets\b/m
+    end
+  end
+  walk.(wf, [])
+  outside = reads - ["jobs.slack.steps.#{at}.env.WEBHOOK"]
+  problems << "a secret is read outside the Post to Slack WEBHOOK: #{outside.join(", ")}" unless outside.empty?
+  names = ARGV[1..].map { |f| YAML.load_file(f)["name"] }
+  problems << "the watched names #{watched.inspect} are not the workflow names #{names.inspect}" unless watched == names
+  # The alert job reads these names from a run to tell what happened
+  ARGV[1..3].each do |f|
+    file = File.basename(f)
+    theirs = YAML.load_file(f)["jobs"].values
+    ["Release the docs", "Result"].each do |want|
+      problems << "#{file} has no job named #{want}" unless theirs.any? { |j| j["name"] == want }
+    end
+    mode = theirs.find { |j| j["name"] == "Decide the run mode" }
+    if mode.nil?
+      problems << "#{file} has no job named Decide the run mode"
+    elsif (mode["steps"] || []).none? { |s| s["name"] == "Say this run only checks" }
+      problems << "#{file} has no step named Say this run only checks in Decide the run mode"
+    end
+  end
+  puts problems
+' "$ra" .github/workflows/publish.yml .github/workflows/publish-flutter.yml .github/workflows/publish-ios.yml .github/workflows/release-please.yml 2>&1); then
+  echo "FAIL $ra: could not parse: $raout"; fails=$((fails + 1))
+elif [ -z "$raout" ]; then
+  echo "ok   $ra: hears every release, reaches Slack when the alert job fails, and reads names that exist"
+else
+  while IFS= read -r line; do echo "FAIL $ra: $line"; done <<< "$raout"
   fails=$((fails + 1))
 fi
 

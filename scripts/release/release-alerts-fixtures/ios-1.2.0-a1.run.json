@@ -1,0 +1,1 @@
+{"actor":{"id":345134390},"conclusion":"failure","event":"workflow_dispatch","head_branch":"ios-v1.2.0","html_url":"https://github.com/coproducthq/coproduct-client-sdks/actions/runs/49730719022","id":49730719022,"path":".github/workflows/publish-ios.yml","run_attempt":1}
