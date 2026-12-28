@@ -24,9 +24,10 @@ permissions:
   actions: read
 
 # Keyed on the watched run, so the watcher for a re-run waits for the one for
-# the previous attempt and a close can't overtake its open
+# the previous attempt and a close can't overtake its open. The event keeps a
+# test replay from displacing a real watcher that is waiting in the same group
 concurrency:
-  group: release-alerts-${{ github.event.workflow_run.id || inputs.test_run_id }}
+  group: release-alerts-${{ github.event_name }}-${{ github.event.workflow_run.id || inputs.test_run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -153,9 +154,11 @@ jobs:
                 push | workflow_dispatch) ;;
                 *) nothing ;;
               esac
-              # A pending run that a newer one replaces ends cancelled
               case $conclusion in
-                success | skipped | neutral | cancelled) nothing ;;
+                success | skipped | neutral) nothing ;;
+                # A pending run that a newer one replaces ends cancelled before
+                # any job starts. A run cancelled after a job started still alerts
+                cancelled) [ "$(jq '.jobs | length' "$JOBS_FILE")" -gt 0 ] || nothing ;;
               esac
               title="${TITLE_PREFIX}Release Please failed on main"
               runbook='"Merge one release PR at a time" in RELEASING.md'

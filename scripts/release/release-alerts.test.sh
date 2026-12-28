@@ -123,10 +123,14 @@ check not-release-tag none ''
 
 variant release-please-dispatch release-please-failed '.event = "workflow_dispatch"'
 check release-please-dispatch alert 'Release Please failed on main'
-for c in cancelled success skipped neutral; do
+for c in success skipped neutral; do
   variant "release-please-$c" release-please-failed ".conclusion = \"$c\""
   check "release-please-$c" none ''
 done
+variant release-please-replaced release-please-failed '.conclusion = "cancelled"' '.jobs = []'
+check release-please-replaced none ''
+variant release-please-cancelled release-please-failed '.conclusion = "cancelled"' '.jobs |= map(.conclusion = "cancelled")'
+check release-please-cancelled alert 'Release Please failed on main' 'has:Release Please'
 variant release-please-pull-request release-please-failed '.event = "pull_request"'
 check release-please-pull-request none ''
 variant release-please-not-main release-please-failed '.head_branch = "fix/x"'
