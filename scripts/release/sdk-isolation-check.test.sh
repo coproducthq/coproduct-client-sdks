@@ -66,7 +66,7 @@ EOF
   "sdks/flutter/coproduct": "1.5.1"
 }
 EOF
-  echo 'name: Publish' > .github/workflows/publish.yml
+  echo 'name: Publish React Native' > .github/workflows/publish.yml
   echo 'name: Publish Flutter' > .github/workflows/publish-flutter.yml
   echo 'name: Publish iOS' > .github/workflows/publish-ios.yml
   if [ "${1:-}" = real ]; then cp "$real_rp" .github/workflows/release-please.yml; else write_rp; fi

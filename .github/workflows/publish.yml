@@ -1,4 +1,4 @@
-name: Publish
+name: Publish React Native
 
 # Builds the React Native package once and proves that exact file builds in
 # real apps. A run started by the release automation on its own release tag

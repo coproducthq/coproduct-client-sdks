@@ -399,7 +399,7 @@ else
 fi
 ```
 
-The Release Please run that started a Publish run links it in its summary. A run
+The Release Please run that started a publish run links it in its summary. A run
 a person starts on the tag runs only the checks and never publishes.
 
 **A job failed.** Re-run only the failed jobs. Replace `REPLACE_ME` with the
@@ -477,9 +477,9 @@ else
 fi
 ```
 
-Done when that Release Please run's summary links a new Publish run. A dispatch
+Done when that Release Please run's summary links a new publish run. A dispatch
 can succeed on GitHub's side and still report an error, which leaves a
-duplicate Publish run queued behind the first. Cancel the duplicate. If it
+duplicate publish run queued behind the first. Cancel the duplicate. If it
 runs anyway, it finds the version already on npm and publishes nothing. It
 packs its own bytes, so it can stop with "npm already holds a different
 package", which is expected here and needs no bad-version work. A fresh run packs new bytes, so use it only for a version npm does not
@@ -609,7 +609,7 @@ Done when it prints `versions OK`.
 A person decides to use this runbook at all, and an agent follows it only with a
 person's explicit go-ahead. Use it only when CI can't publish a release whose
 build passed, for example when npm trusted publishing is broken. It publishes
-the exact package the tag's Publish run built and tested, so nothing is packed
+the exact package the tag's publish run built and tested, so nothing is packed
 on your machine. Run each block from the repository root as one command. Each
 starts by sourcing the release's environment file, so it works in a fresh
 shell. You need `gh` and `npm` signed in to accounts that can publish
@@ -632,7 +632,7 @@ does none of those.
      RUN=$(gh run list -R "$R" -w publish.yml -e workflow_dispatch -L 100 --json databaseId,headBranch \
        -q "[.[] | select(.headBranch == \"react-native-v$VERSION\")][0].databaseId // empty")
      if [ -z "$RUN" ]; then
-       echo "No Publish run found for react-native-v$VERSION. Take the run ID from the Release Please run's summary"; false
+       echo "No publish run found for react-native-v$VERSION. Take the run ID from the Release Please run's summary"; false
      else
        echo "export RUN=$RUN" >> "$HOME/.coproduct-rn-release.env"
        if [ "$(gh run view "$RUN" -R "$R" --json headSha -q .headSha)" = "$(gh api "repos/$R/commits/react-native-v$VERSION" -q .sha)" ]; then

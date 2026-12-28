@@ -6,7 +6,7 @@ name: Release alerts
 # replays a past run with "[test]" in the title
 on:
   workflow_run:
-    workflows: ["Publish", "Publish Flutter", "Publish iOS", "Release Please"]
+    workflows: ["Publish React Native", "Publish Flutter", "Publish iOS", "Release Please"]
     types: [completed]
   workflow_dispatch:
     inputs:
