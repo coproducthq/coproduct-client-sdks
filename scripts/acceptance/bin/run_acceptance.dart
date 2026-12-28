@@ -14,8 +14,9 @@ import 'package:coproduct_acceptance/version_pin.dart';
 /// the overall timeout begins
 const Duration kFixtureReadinessTimeout = Duration(seconds: 15);
 
-/// The bound on each one-shot device command, so a hung adb or simctl cannot
-/// hold a run the overall timeout does not cover. A timed-out command is left
+/// The bound on reading the device clock, so a hung adb cannot hold a run the
+/// overall timeout does not cover. Removing the app has its own bound, from
+/// clearInstallTimeout. A command that times out under either bound is left
 /// running rather than killed: the run ends straight after with a setup
 /// failure, so an orphaned adb or simctl costs nothing but its own process
 const Duration kDeviceCommandTimeout = Duration(seconds: 10);
@@ -72,21 +73,22 @@ Future<void> main(List<String> args) async {
   final adb = (androidHome == null || androidHome.isEmpty)
       ? 'adb'
       : '$androidHome/platform-tools/adb';
-  // Bounded like the clock reading, because the overall timeout covers only
-  // the passes. A hung or missing tool reports false, and the gate then stops
-  // the run with its setup code
+  // Bounded, because the overall timeout covers only the passes. A hung or
+  // missing tool reports false, and the gate then stops the run with its setup
+  // code
+  final clearTimeout = clearInstallTimeout(platform);
   Future<bool> clearInstall() async {
     final uninstall = uninstallCommand(platform, deviceId, adb: adb);
     final probe = installedProbeCommand(platform, deviceId, adb: adb);
     try {
       await Process.run(uninstall.first, uninstall.skip(1).toList())
-          .timeout(kDeviceCommandTimeout);
+          .timeout(clearTimeout);
       final probed = await Process.run(probe.first, probe.skip(1).toList())
-          .timeout(kDeviceCommandTimeout);
+          .timeout(clearTimeout);
       return !isInstalled(platform, probed.exitCode, probed.stdout as String);
     } on TimeoutException {
       stderr.writeln('removing $kConsumerAppId from $deviceId did not finish '
-          'within ${kDeviceCommandTimeout.inSeconds}s');
+          'within ${clearTimeout.inSeconds}s');
       return false;
     } on ProcessException catch (e) {
       stderr.writeln('could not run ${e.executable} to remove $kConsumerAppId '

@@ -209,9 +209,10 @@ jobs:
           xcrun simctl boot "$ID"
           xcrun simctl bootstatus "$ID" -b
           # A simulator keeps setting itself up for minutes after it reports
-          # booted, and until then simctl uninstall, which the iOS acceptance
-          # run starts with under a short limit, can stall. Wait until that same
-          # call on the absent consumer app answers promptly
+          # booted, and until then simctl calls can stall. Wait until simctl
+          # uninstall on the absent consumer app answers promptly. A later call
+          # can still stall, so the iOS acceptance run bounds its own uninstall
+          # generously rather than relying on this
           ready=no
           for attempt in $(seq 1 30); do
             start=$SECONDS
