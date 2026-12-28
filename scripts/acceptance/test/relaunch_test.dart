@@ -62,6 +62,13 @@ void main() {
         '/sdk/platform-tools/adb');
   });
 
+  test('clearing the install waits out a slow simulator but not a hung adb', () {
+    // Simulators have taken up to 111s to answer simctl on hosted runners
+    expect(clearInstallTimeout('ios'), const Duration(seconds: 180));
+    expect(clearInstallTimeout('android'), const Duration(seconds: 10));
+    expect(() => clearInstallTimeout('web'), throwsArgumentError);
+  });
+
   test('installation is read from the probe, not from the uninstall result', () {
     expect(isInstalled('ios', 0, '/path/to/container'), isTrue);
     expect(isInstalled('ios', 1, ''), isFalse);

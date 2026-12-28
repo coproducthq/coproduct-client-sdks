@@ -79,6 +79,16 @@ List<String> installedProbeCommand(String platform, String deviceId, {String adb
       _ => throw ArgumentError('unknown platform $platform'),
     };
 
+/// The bound on each call that removes the consumer app or checks it is gone.
+/// A simulator on a busy runner can take well over a minute to answer simctl,
+/// even right after it answered in seconds, and a timeout here loses the whole
+/// run, so iOS waits that out. adb has answered promptly or not at all
+Duration clearInstallTimeout(String platform) => switch (platform) {
+      'ios' => const Duration(seconds: 180),
+      'android' => const Duration(seconds: 10),
+      _ => throw ArgumentError('unknown platform $platform'),
+    };
+
 /// Read from the probe rather than the uninstall's exit code, because
 /// uninstalling an app that is not installed fails on Android and a real
 /// failure to uninstall looks the same
