@@ -1432,7 +1432,7 @@ elif ! raout=$(ruby -ryaml -e '
   wf = YAML.load_file(ARGV[0])
   q = "\x27"
   problems = []
-  watched = ["Publish", "Publish Flutter", "Publish iOS", "Release Please"]
+  watched = ["Publish React Native", "Publish Flutter", "Publish iOS", "Release Please"]
   # Psych reads a bare on: key as true
   on = wf["on"] || wf[true] || {}
   problems << "on is not exactly workflow_run and workflow_dispatch: #{on.keys.inspect}" unless on.keys.sort == %w[workflow_dispatch workflow_run]
