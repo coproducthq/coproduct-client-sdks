@@ -175,6 +175,10 @@ else
   [ "$got" = 'View run · <https://x/a&b\c|Issue #7>' ] || bad "issue step: the swap gave '$got'"
 fi
 
+# Both Slack payloads turn link previews off, or each GitHub link could add a card
+[ "$(grep -c "unfurl_links: false, unfurl_media: false" "$wf")" = 2 ] \
+  || bad "$wf: a Slack payload leaves link previews on"
+
 variant not-app rn-1.4.0-a1 '.actor.id = 1'
 check not-app none ''
 variant not-tag rn-1.4.0-a1 '.head_branch = "main"'

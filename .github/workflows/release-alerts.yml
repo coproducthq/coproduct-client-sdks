@@ -247,7 +247,8 @@ jobs:
 
           text=$(cat "$RUNNER_TEMP/$ACTION-slack.txt")
           text=${text//ISSUE_LINK/"<$url|Issue #$number>"}
-          payload=$(jq -cn --arg text "$text" '{text: $text}')
+          # Previews of the GitHub links would bury the message, so they stay off
+          payload=$(jq -cn --arg text "$text" '{text: $text, unfurl_links: false, unfurl_media: false}')
           printf 'issue_number=%s\nslack_payload=%s\n' "$number" "$payload" >> "$GITHUB_OUTPUT"
 
   slack:
@@ -278,7 +279,7 @@ jobs:
         run: |
           if [ "$ALERT_RESULT" != success ]; then
             text="⚠️ *${TITLE_PREFIX}Release alerts couldn't check a release run*"$'\n'"The run may have failed without an alert. Check it directly."$'\n'"<$WATCHED_URL|Watched run> · <$WATCHER_URL|Watcher run>"
-            PAYLOAD=$(jq -cn --arg text "$text" '{text: $text}')
+            PAYLOAD=$(jq -cn --arg text "$text" '{text: $text, unfurl_links: false, unfurl_media: false}')
           fi
           if ! code=$(curl -sS --fail-with-body -o "$RUNNER_TEMP/slack.out" -w '%{http_code}' \
               -H 'Content-Type: application/json' --data "$PAYLOAD" "$WEBHOOK"); then
