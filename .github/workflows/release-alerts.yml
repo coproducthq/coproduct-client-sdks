@@ -70,45 +70,47 @@ jobs:
           emit() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
           nothing() { emit action none; exit 0; }
           field() { jq -r "$1" "$RUN_FILE"; }
+          # Slack reads <...> as links and mentions, so &, <, and > are
+          # escaped in everything sent to it except the links themselves
+          esc() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
-          # Writes the issue body from stdin, and the Slack text as the heading
-          # plus that body. Slack reads <...> as links and mentions, so &, <,
-          # and > are escaped in everything sent to it
-          post() { # post <alert|resolve> <Slack heading>
-            cat > "$RUNNER_TEMP/$1-body.md"
-            { printf '%s\n\n' "$2"; cat "$RUNNER_TEMP/$1-body.md"; } \
-              | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' \
-              > "$RUNNER_TEMP/$1-slack.txt"
-            emit action "$1"
-            emit title "$title"
-          }
+          run_url=$(field .html_url)
+          repo_url=${run_url%/actions/runs/*}
+          attempt=$(field .run_attempt)
+          failed=$(jq -r '.jobs[]
+            | select(.conclusion | IN("success", "skipped", "neutral") | not)
+            | .name | select(. != "Result")' "$JOBS_FILE")
 
-          alert() { # alert <what happened>
-            local failed listed
-            failed=$(jq -r '.jobs[]
-              | select(.conclusion | IN("success", "skipped", "neutral") | not)
-              | .name | select(. != "Result")' "$JOBS_FILE")
-            listed='- none reported'
-            if [ -n "$failed" ]; then
-              # shellcheck disable=SC2016
-              listed=$(printf '%s\n' "$failed" | sed 's/.*/- `&`/')
+          # Writes the message twice, as Markdown for the issue and as Slack
+          # text. The issue step swaps ISSUE_LINK in the Slack text for a
+          # link to the issue, because the issue may not exist yet
+          # post <alert|resolve> <icon> <heading> <detail> [issue sentence]
+          post() {
+            local action=$1 icon=$2 heading="${TITLE_PREFIX}$3" detail=$4 sentence=${5:-}
+            local jobs='' label='Failed jobs:' md_links slack_links
+            if [ "$action" = alert ]; then
+              # Job names can hold commas, so the join adds the separators itself
+              jobs=$(printf '%s\n' "${failed:-none reported}" | jq -Rrs 'split("\n") | map(select(. != "") | "`\(.)`") | join(", ")')
+              [ "$(printf '%s\n' "${failed:-x}" | wc -l)" -gt 1 ] || label='Failed job:'
+              md_links="[Runbook]($runbook_url) · [View run]($run_url)"
+              slack_links="<$runbook_url|Runbook> · <$run_url|View run> · ISSUE_LINK"
+            else
+              md_links="[View run]($run_url)"
+              slack_links="<$run_url|View run>"
             fi
             {
-              printf '%s\n\n' "$1"
-              printf 'Run (attempt %s): %s\n\n' "$(field .run_attempt)" "$(field .html_url)"
-              printf 'Failed jobs:\n%s\n\n' "$listed"
-              printf 'Runbook: %s\n' "$runbook"
-              if [ "$failed" = 'Release the docs' ]; then
-                printf '\n%s\n' 'The package was published. Only the docs failed. The usual cause is the docs site deploy. Re-run this job once that deploy passes.'
-              fi
-            } | post alert "$title"
-            exit 0
-          }
-
-          resolve() {
-            printf 'Released. A later run of this release succeeded.\n\nRun (attempt %s): %s\n' \
-              "$(field .run_attempt)" "$(field .html_url)" \
-              | post resolve "Resolved: $title"
+              printf '%s **%s** (attempt %s)\n\n%s\n\n' "$icon" "$heading" "$attempt" "$detail"
+              [ -z "$jobs" ] || printf '**%s** %s\n\n' "$label" "$jobs"
+              printf '%s\n' "$md_links"
+            } > "$RUNNER_TEMP/$action-body.md"
+            {
+              printf '%s *%s* (attempt %s)\n' "$icon" "$heading" "$attempt" | esc
+              printf '%s%s\n' "$(printf '%s' "$detail" | esc)" "${sentence:+ $sentence}"
+              [ -z "$jobs" ] || printf '%s %s\n' "$label" "$jobs" | esc
+              printf '%s\n' "$slack_links"
+            } > "$RUNNER_TEMP/$action-slack.txt"
+            emit action "$action"
+            emit title "$title"
             exit 0
           }
 
@@ -122,28 +124,62 @@ jobs:
               [ "$(field .actor.id)" = 345134390 ] || nothing
               [[ $branch =~ $tag ]] || nothing
               package=${branch%-v*}
-              title="${TITLE_PREFIX}$package ${branch##*-v} release failed"
+              version=${branch##*-v}
+              # release-alerts.test.sh checks each publish job name against its workflow
               case $package in
-                react-native) runbook='"When a React Native release goes wrong" in DEVELOPMENT.md' ;;
-                flutter) runbook='"When a Flutter release goes wrong" in DEVELOPMENT.md' ;;
-                ios) runbook="the iOS section's \"When a job fails\" in DEVELOPMENT.md" ;;
+                react-native)
+                  name='React Native' registry=npm publish_job='Publish to npm'
+                  runbook_url="$repo_url/blob/main/DEVELOPMENT.md#when-a-react-native-release-goes-wrong"
+                  ;;
+                flutter)
+                  name=Flutter registry=pub.dev publish_job='Publish to pub.dev'
+                  runbook_url="$repo_url/blob/main/DEVELOPMENT.md#when-a-flutter-release-goes-wrong"
+                  ;;
+                ios)
+                  name=iOS registry='the Swift Package Manager mirror' publish_job='Publish to the mirror'
+                  runbook_url="$repo_url/blob/main/DEVELOPMENT.md#when-a-job-fails"
+                  ;;
               esac
+              title="${TITLE_PREFIX}$name $version release failed"
+              release="$name $version"
+
+              # Empty when the job is missing, and "unfinished" when it has no result
+              published=$(jq -r --arg job "$publish_job" \
+                '[.jobs[] | select(.name == $job)][0] | if . == null then "" else .conclusion // "unfinished" end' "$JOBS_FILE")
+              # alert_for_publish says what happened from the publish job's
+              # result. A publish that started and didn't succeed may have
+              # uploaded, so only a skipped or missing one counts as not published
+              alert_for_publish() {
+                case $published in
+                  success)
+                    if [ "$failed" = 'Release the docs' ]; then
+                      post alert '⚠️' "$release published, docs failed" \
+                        "The package is live on $registry. Only the docs failed, usually because the docs site deploy failed. Re-run the docs job once that deploy passes."
+                    fi
+                    post alert '⚠️' "$release published, but the release didn't finish" \
+                      "The package is live on $registry."
+                    ;;
+                  '' | skipped) post alert '❌' "$release release failed" "Not published to $registry." ;;
+                  *) post alert '❌' "$release release failed while publishing" "Check whether it reached $registry." ;;
+                esac
+              }
 
               mode_job=$(jq -r '[.jobs[] | select(.name == "Decide the run mode")][0].conclusion // ""' "$JOBS_FILE")
               mode_step=$(jq -r '[.jobs[] | select(.name == "Decide the run mode") | .steps[]
                 | select(.name == "Say this run only checks")][0].conclusion // ""' "$JOBS_FILE")
               # The step is also skipped when the mode job fails early, so
               # "skipped" means release mode only once the job succeeded
-              if [ "$mode_job" != success ]; then
-                alert 'The release run did not get through "Decide the run mode".'
-              fi
+              [ "$mode_job" = success ] || alert_for_publish
               case $mode_step in
-                success) alert 'The run ran checks-only, so nothing was published.' ;;
+                success) post alert '❌' "$release release ran checks only" 'Nothing was published.' ;;
                 skipped)
-                  [ "$conclusion" = success ] && resolve
-                  alert 'The release run did not succeed.'
+                  if [ "$conclusion" = success ]; then
+                    post resolve '✅' "$release released" "Live on $registry." 'ISSUE_LINK is closed.'
+                  fi
+                  alert_for_publish
                   ;;
-                *) alert 'The run mode could not be read, so check whether anything was published.' ;;
+                *) post alert '⚠️' "$release release needs a check" \
+                     "The run mode couldn't be read. Check whether it was published to $registry." ;;
               esac
               ;;
             .github/workflows/release-please.yml)
@@ -161,8 +197,8 @@ jobs:
                 cancelled) [ "$(jq '.jobs | length' "$JOBS_FILE")" -gt 0 ] || nothing ;;
               esac
               title="${TITLE_PREFIX}Release Please failed on main"
-              runbook='"Merge one release PR at a time" in RELEASING.md'
-              alert 'The Release Please run on main did not succeed.'
+              runbook_url="$repo_url/blob/main/RELEASING.md#merge-one-release-pr-at-a-time"
+              post alert '❌' 'Release Please failed on main' 'A release PR, tag, or publish run may be missing.'
               ;;
             *) nothing ;;
           esac
@@ -202,7 +238,8 @@ jobs:
           fi
 
           text=$(cat "$RUNNER_TEMP/$ACTION-slack.txt")
-          payload=$(jq -cn --arg text "$text"$'\n\n'"Issue: $url" '{text: $text}')
+          text=${text//ISSUE_LINK/"<$url|Issue #$number>"}
+          payload=$(jq -cn --arg text "$text" '{text: $text}')
           printf 'issue_number=%s\nslack_payload=%s\n' "$number" "$payload" >> "$GITHUB_OUTPUT"
 
   slack:
@@ -232,7 +269,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if [ "$ALERT_RESULT" != success ]; then
-            text="${TITLE_PREFIX}The release alerts watcher failed: $WATCHER_URL"$'\n'"Watched run: $WATCHED_URL"
+            text="⚠️ *${TITLE_PREFIX}Release alerts couldn't check a release run*"$'\n'"The run may have failed without an alert. Check it directly."$'\n'"<$WATCHED_URL|Watched run> · <$WATCHER_URL|Watcher run>"
             PAYLOAD=$(jq -cn --arg text "$text" '{text: $text}')
           fi
           if ! code=$(curl -sS --fail-with-body -o "$RUNNER_TEMP/slack.out" -w '%{http_code}' \

@@ -6,7 +6,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 wf=.github/workflows/release-alerts.yml
 fixtures=scripts/release/release-alerts-fixtures
-docs_line='The package was published. Only the docs failed. The usual cause is the docs site deploy. Re-run this job once that deploy passes.'
+docs_line='Only the docs failed, usually because the docs site deploy failed. Re-run the docs job once that deploy passes.'
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fails=0
@@ -31,7 +31,7 @@ variant() {
   fi
 }
 
-# check <case> <action> <title> [has:<text>|lacks:<text>|slack-has:<text>|slack-lacks:<text>]...
+# check <case> <action> <title> [has:|lacks:|body-has:|body-lacks:|slack-has:|slack-lacks:<text>]...
 # has and lacks apply to both the issue body and the Slack text
 check() {
   local name=$1 action=$2 title=$3
@@ -66,6 +66,8 @@ check() {
           if grep -qF -- "$text" "$body"; then bad "$name: body contains '$text'"; fi
           if grep -qF -- "$text" "$slack"; then bad "$name: Slack text contains '$text'"; fi
           ;;
+        body-has:*) grep -qF -- "$text" "$body" || bad "$name: body lacks '$text'" ;;
+        body-lacks:*) if grep -qF -- "$text" "$body"; then bad "$name: body contains '$text'"; fi ;;
         slack-has:*) grep -qF -- "$text" "$slack" || bad "$name: Slack text lacks '$text'" ;;
         slack-lacks:*) if grep -qF -- "$text" "$slack"; then bad "$name: Slack text contains '$text'"; fi ;;
         *) bad "$name: unknown expectation '$want'" ;;
@@ -75,44 +77,84 @@ check() {
   [ -z "$case_ok" ] || echo "ok   $name${PREFIX:+ with a title prefix}: $action"
 }
 
-runs=https://github.com/coproducthq/coproduct-client-sdks/actions/runs
-rn_runbook='"When a React Native release goes wrong" in DEVELOPMENT.md'
-flutter_runbook='"When a Flutter release goes wrong" in DEVELOPMENT.md'
-ios_runbook="the iOS section's \"When a job fails\" in DEVELOPMENT.md"
-rp_runbook='"Merge one release PR at a time" in RELEASING.md'
+repo=https://github.com/coproducthq/coproduct-client-sdks
+runs=$repo/actions/runs
+rn_runbook="$repo/blob/main/DEVELOPMENT.md#when-a-react-native-release-goes-wrong"
+flutter_runbook="$repo/blob/main/DEVELOPMENT.md#when-a-flutter-release-goes-wrong"
+ios_runbook="$repo/blob/main/DEVELOPMENT.md#when-a-job-fails"
+rp_runbook="$repo/blob/main/RELEASING.md#merge-one-release-pr-at-a-time"
 
-check rn-1.3.0-a1 alert 'react-native 1.3.0 release failed' \
-  'has:Native x86_64-apple-ios' "has:$rn_runbook" "has:$runs/45204698592" "lacks:$docs_line" 'lacks:Result'
-check rn-1.4.0-a1 alert 'react-native 1.4.0 release failed' \
-  'has:`Android build react-native`' 'has:(attempt 1):' "has:$runs/47462003269" \
+# Each runbook link must land on a heading that exists once, so its anchor is
+# the plain slug. The link text a reader clicks is only as good as its target
+for pair in "DEVELOPMENT.md|When a React Native release goes wrong|$rn_runbook" \
+    "DEVELOPMENT.md|When a Flutter release goes wrong|$flutter_runbook" \
+    "DEVELOPMENT.md|When a job fails|$ios_runbook" \
+    "RELEASING.md|Merge one release PR at a time|$rp_runbook"; do
+  IFS='|' read -r doc heading url <<< "$pair"
+  [ "$(grep -cxE "#+ $heading" "$doc")" = 1 ] || bad "$doc: no single heading '$heading'"
+  grep -qF -- "${url#"$repo"}" "$tmp/decide.sh" || bad "decide step: no runbook link ${url#"$repo"}"
+done
+# The alert says whether a release reached its registry from the publish
+# job's result, so a renamed job would make every alert say "not published"
+for pair in 'publish.yml|Publish to npm' 'publish-flutter.yml|Publish to pub.dev' 'publish-ios.yml|Publish to the mirror'; do
+  IFS='|' read -r file job <<< "$pair"
+  ruby -ryaml -e 'exit YAML.load_file(ARGV[0])["jobs"].values.any? { |j| j["name"] == ARGV[1] }' \
+    ".github/workflows/$file" "$job" || bad "$file: no job named '$job'"
+  grep -qF -- "publish_job='$job'" "$tmp/decide.sh" || bad "decide step: no publish_job '$job'"
+done
+
+check rn-1.3.0-a1 alert 'React Native 1.3.0 release failed' \
+  'has:❌' 'slack-has:*React Native 1.3.0 release failed* (attempt 1)' 'has:Not published to npm.' \
+  'has:Native x86_64-apple-ios' "slack-has:<$rn_runbook|Runbook>" "slack-has:<$runs/45204698592|View run>" \
+  'slack-has:ISSUE_LINK' "lacks:$docs_line" 'lacks:Result'
+check rn-1.4.0-a1 alert 'React Native 1.4.0 release failed' \
+  'body-has:**Failed job:** `Android build react-native`' 'slack-has:Failed job: `Android build react-native`' \
+  'has:(attempt 1)' "has:$runs/47462003269" "body-has:[Runbook]($rn_runbook)" \
+  "body-has:[View run]($runs/47462003269)" 'body-lacks:ISSUE_LINK' \
   'lacks:Result' 'lacks:react-native-floor' 'lacks:Publish to npm' "lacks:$docs_line"
-check rn-1.4.0-a2 resolve 'react-native 1.4.0 release failed' "has:$runs/47462003269" 'has:(attempt 2):'
-check rn-1.5.0-a1 alert 'react-native 1.5.0 release failed' "has:$docs_line"
-check ios-1.2.0-a1 alert 'ios 1.2.0 release failed' "has:$docs_line" "has:$ios_runbook"
-check ios-1.2.0-a2 resolve 'ios 1.2.0 release failed'
-check flutter-1.5.0-a1 alert 'flutter 1.5.0 release failed' \
-  'has:Build, seal, and check the package' "has:$flutter_runbook"
+check rn-1.4.0-a2 resolve 'React Native 1.4.0 release failed' \
+  'has:✅' 'slack-has:*React Native 1.4.0 released* (attempt 2)' 'has:Live on npm.' \
+  'slack-has:Live on npm. ISSUE_LINK is closed.' "slack-has:<$runs/47462003269|View run>" \
+  'lacks:Runbook' 'lacks:failed' 'lacks:Failed'
+check rn-1.5.0-a1 alert 'React Native 1.5.0 release failed' \
+  'has:⚠️' 'has:React Native 1.5.0 published, docs failed' 'has:The package is live on npm.' "has:$docs_line"
+check ios-1.2.0-a1 alert 'iOS 1.2.0 release failed' \
+  'has:iOS 1.2.0 published, docs failed' 'has:live on the Swift Package Manager mirror' \
+  "has:$docs_line" "slack-has:<$ios_runbook|Runbook>"
+check ios-1.2.0-a2 resolve 'iOS 1.2.0 release failed' 'has:Live on the Swift Package Manager mirror.'
+check flutter-1.5.0-a1 alert 'Flutter 1.5.0 release failed' \
+  'has:Not published to pub.dev.' 'has:`Build, seal, and check the package`' "slack-has:<$flutter_runbook|Runbook>"
 check release-please-failed alert 'Release Please failed on main' \
-  "has:$rp_runbook" 'has:Release PRs and publish dispatch'
+  'slack-has:❌ *Release Please failed on main*' 'has:A release PR, tag, or publish run may be missing.' \
+  "slack-has:<$rp_runbook|Runbook>" 'has:`Release PRs and publish dispatch`'
 
 mode='.jobs |= map(if .name == "Decide the run mode" then'
 step='.steps |= map(if .name == "Say this run only checks" then'
 variant checks-only-tag rn-1.4.0-a2 . "$mode $step .conclusion = \"success\" else . end) else . end)"
-check checks-only-tag alert 'react-native 1.4.0 release failed' 'has:checks-only' 'has:nothing was published'
+check checks-only-tag alert 'React Native 1.4.0 release failed' \
+  'has:React Native 1.4.0 release ran checks only' 'has:Nothing was published.'
 variant mode-job-missing rn-1.3.0-a1 '.conclusion = "cancelled"' '.jobs = []'
-check mode-job-missing alert 'react-native 1.3.0 release failed'
+check mode-job-missing alert 'React Native 1.3.0 release failed' \
+  'has:Not published to npm.' 'slack-has:Failed job: `none reported`'
 variant mode-step-renamed rn-1.4.0-a1 . "$mode $step .name = \"Renamed\" else . end) else . end)"
-check mode-step-renamed alert 'react-native 1.4.0 release failed'
+check mode-step-renamed alert 'React Native 1.4.0 release failed' \
+  'has:⚠️' 'has:React Native 1.4.0 release needs a check' "has:The run mode couldn't be read."
 # A successful run that would resolve if the mode job or step went unchecked
 variant mode-job-failed rn-1.4.0-a2 . "$mode .conclusion = \"failure\" else . end)"
-check mode-job-failed alert 'react-native 1.4.0 release failed' 'has:Decide the run mode'
+check mode-job-failed alert 'React Native 1.4.0 release failed' 'has:Decide the run mode'
 variant mode-step-failed rn-1.4.0-a2 . "$mode $step .conclusion = \"failure\" else . end) else . end)"
-check mode-step-failed alert 'react-native 1.4.0 release failed'
+check mode-step-failed alert 'React Native 1.4.0 release failed' 'has:needs a check'
 variant docs-and-other rn-1.5.0-a1 . '.jobs |= map(if .name == "Publish to npm" then .conclusion = "failure" else . end)'
-check docs-and-other alert 'react-native 1.5.0 release failed' \
-  'has:Publish to npm' 'has:Release the docs' "lacks:$docs_line"
+check docs-and-other alert 'React Native 1.5.0 release failed' \
+  'has:React Native 1.5.0 release failed while publishing' 'has:Check whether it reached npm.' \
+  'has:Failed jobs:' 'has:`Publish to npm`' 'has:`Release the docs`' "lacks:$docs_line" 'lacks:is live'
 variant unfinished-job rn-1.5.0-a1 . '.jobs |= map(if .name == "Publish to npm" then .conclusion = null elif .name == "Release the docs" then .conclusion = "neutral" else . end)'
-check unfinished-job alert 'react-native 1.5.0 release failed' 'has:Publish to npm' 'lacks:Release the docs'
+check unfinished-job alert 'React Native 1.5.0 release failed' \
+  'has:failed while publishing' 'has:Publish to npm' 'lacks:Release the docs'
+variant published-then-failed rn-1.5.0-a1 . '.jobs |= map(if .name == "Release the docs" then .conclusion = "success" elif .name == "Publish the GitHub release" then .conclusion = "failure" else . end)'
+check published-then-failed alert 'React Native 1.5.0 release failed' \
+  "has:React Native 1.5.0 published, but the release didn't finish" 'has:The package is live on npm.' \
+  'has:`Publish the GitHub release`' "lacks:$docs_line" 'lacks:Not published'
 
 variant not-app rn-1.4.0-a1 '.actor.id = 1'
 check not-app none ''
@@ -139,11 +181,11 @@ variant unwatched-path rn-1.4.0-a1 '.path = ".github/workflows/pr-checks.yml"'
 check unwatched-path none ''
 
 variant slack-escaping rn-1.4.0-a1 . '.jobs |= map(if .name == "Android build react-native" then .name = "<!channel> & x" else . end)'
-check slack-escaping alert 'react-native 1.4.0 release failed' \
-  'slack-has:&lt;!channel&gt; &amp; x' 'slack-lacks:<!channel>'
+check slack-escaping alert 'React Native 1.4.0 release failed' \
+  'slack-has:&lt;!channel&gt; &amp; x' 'slack-lacks:<!channel>' "slack-has:<$runs/47462003269|View run>"
 
-PREFIX='[test] ' check rn-1.4.0-a1 alert '[test] react-native 1.4.0 release failed' 'slack-has:[test]'
-PREFIX='[test] ' check rn-1.4.0-a2 resolve '[test] react-native 1.4.0 release failed' 'slack-has:[test]'
-PREFIX='[test] ' check release-please-failed alert '[test] Release Please failed on main' 'slack-has:[test]'
+PREFIX='[test] ' check rn-1.4.0-a1 alert '[test] React Native 1.4.0 release failed' 'slack-has:*[test] React Native 1.4.0 release failed*'
+PREFIX='[test] ' check rn-1.4.0-a2 resolve '[test] React Native 1.4.0 release failed' 'slack-has:*[test] React Native 1.4.0 released*'
+PREFIX='[test] ' check release-please-failed alert '[test] Release Please failed on main' 'slack-has:*[test] Release Please failed on main*'
 
 [ "$fails" -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
