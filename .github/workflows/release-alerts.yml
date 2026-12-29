@@ -90,8 +90,8 @@ jobs:
             local jobs='' label='Failed jobs:' md_links slack_links
             if [ "$action" = alert ]; then
               # Job names can hold commas, so the join adds the separators itself
-              jobs=$(printf '%s\n' "${failed:-none reported}" | jq -Rrs 'split("\n") | map(select(. != "") | "`\(.)`") | join(", ")')
-              [ "$(printf '%s\n' "${failed:-x}" | wc -l)" -gt 1 ] || label='Failed job:'
+              jobs=$(printf '%s\n' "$failed" | jq -Rrs 'split("\n") | map(select(. != "") | "`\(.)`") | join(", ")')
+              [ "$(printf '%s\n' "$failed" | wc -l)" -gt 1 ] || label='Failed job:'
               md_links="[Runbook]($runbook_url) · [View run]($run_url)"
               slack_links="<$runbook_url|Runbook> · <$run_url|View run> · ISSUE_LINK"
             else
@@ -148,7 +148,9 @@ jobs:
                 '[.jobs[] | select(.name == $job)][0] | if . == null then "" else .conclusion // "unfinished" end' "$JOBS_FILE")
               # alert_for_publish says what happened from the publish job's
               # result. A publish that started and didn't succeed may have
-              # uploaded, so only a skipped or missing one counts as not published
+              # uploaded, so only a skipped or missing one counts as not
+              # published. After "Re-run all jobs" an earlier attempt may have
+              # published, so a later attempt that skips it can't say so
               alert_for_publish() {
                 case $published in
                   success)
@@ -159,8 +161,14 @@ jobs:
                     post alert '⚠️' "$release published, but the release didn't finish" \
                       "The package is live on $registry."
                     ;;
-                  '' | skipped) post alert '❌' "$release release failed" "Not published to $registry." ;;
-                  *) post alert '❌' "$release release failed while publishing" "Check whether it reached $registry." ;;
+                  '' | skipped)
+                    if [ "$attempt" -gt 1 ]; then
+                      post alert '❌' "$release release failed" \
+                        "This attempt didn't reach the publish job. Check whether an earlier attempt published to $registry."
+                    fi
+                    post alert '❌' "$release release failed" "Not published to $registry."
+                    ;;
+                  *) post alert '❌' "$release release stopped at the publish step" "Check whether it reached $registry." ;;
                 esac
               }
 

@@ -132,10 +132,10 @@ mode='.jobs |= map(if .name == "Decide the run mode" then'
 step='.steps |= map(if .name == "Say this run only checks" then'
 variant checks-only-tag rn-1.4.0-a2 . "$mode $step .conclusion = \"success\" else . end) else . end)"
 check checks-only-tag alert 'React Native 1.4.0 release failed' \
-  'has:React Native 1.4.0 release ran checks only' 'has:Nothing was published.'
+  'has:React Native 1.4.0 release ran checks only' 'has:Nothing was published.' 'lacks:Failed job'
 variant mode-job-missing rn-1.3.0-a1 '.conclusion = "cancelled"' '.jobs = []'
 check mode-job-missing alert 'React Native 1.3.0 release failed' \
-  'has:Not published to npm.' 'slack-has:Failed job: `none reported`'
+  'has:Not published to npm.' 'lacks:Failed job' 'lacks:none reported'
 variant mode-step-renamed rn-1.4.0-a1 . "$mode $step .name = \"Renamed\" else . end) else . end)"
 check mode-step-renamed alert 'React Native 1.4.0 release failed' \
   'has:⚠️' 'has:React Native 1.4.0 release needs a check' "has:The run mode couldn't be read."
@@ -146,15 +146,34 @@ variant mode-step-failed rn-1.4.0-a2 . "$mode $step .conclusion = \"failure\" el
 check mode-step-failed alert 'React Native 1.4.0 release failed' 'has:needs a check'
 variant docs-and-other rn-1.5.0-a1 . '.jobs |= map(if .name == "Publish to npm" then .conclusion = "failure" else . end)'
 check docs-and-other alert 'React Native 1.5.0 release failed' \
-  'has:React Native 1.5.0 release failed while publishing' 'has:Check whether it reached npm.' \
+  'has:React Native 1.5.0 release stopped at the publish step' 'has:Check whether it reached npm.' \
   'has:Failed jobs:' 'has:`Publish to npm`' 'has:`Release the docs`' "lacks:$docs_line" 'lacks:is live'
 variant unfinished-job rn-1.5.0-a1 . '.jobs |= map(if .name == "Publish to npm" then .conclusion = null elif .name == "Release the docs" then .conclusion = "neutral" else . end)'
 check unfinished-job alert 'React Native 1.5.0 release failed' \
-  'has:failed while publishing' 'has:Publish to npm' 'lacks:Release the docs'
+  'has:stopped at the publish step' 'has:Publish to npm' 'lacks:Release the docs'
 variant published-then-failed rn-1.5.0-a1 . '.jobs |= map(if .name == "Release the docs" then .conclusion = "success" elif .name == "Publish the GitHub release" then .conclusion = "failure" else . end)'
 check published-then-failed alert 'React Native 1.5.0 release failed' \
   "has:React Native 1.5.0 published, but the release didn't finish" 'has:The package is live on npm.' \
   'has:`Publish the GitHub release`' "lacks:$docs_line" 'lacks:Not published'
+
+# A later attempt from "Re-run all jobs" can skip the publish an earlier attempt finished
+variant later-attempt-skips-publish rn-1.4.0-a1 '.run_attempt = 2'
+check later-attempt-skips-publish alert 'React Native 1.4.0 release failed' \
+  "has:This attempt didn't reach the publish job. Check whether an earlier attempt published to npm." \
+  'lacks:Not published'
+
+# The issue step swaps ISSUE_LINK for the issue link. Its line runs here on
+# text with & and \ in the URL, which a bash replacement could mangle
+swap=$(ruby -ryaml -e '
+  step = YAML.load_file(ARGV[0])["jobs"]["alert"]["steps"].find { |s| s["id"] == "issue" }
+  print step.fetch("run").lines.grep(/ISSUE_LINK/).join
+' "$wf")
+if [ -z "$swap" ]; then
+  bad "issue step: no ISSUE_LINK swap"
+else
+  got=$(text='View run · ISSUE_LINK' url='https://x/a&b\c' number=7; eval "$swap"; printf '%s' "$text")
+  [ "$got" = 'View run · <https://x/a&b\c|Issue #7>' ] || bad "issue step: the swap gave '$got'"
+fi
 
 variant not-app rn-1.4.0-a1 '.actor.id = 1'
 check not-app none ''
