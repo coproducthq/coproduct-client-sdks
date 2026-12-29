@@ -6,7 +6,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 wf=.github/workflows/release-alerts.yml
 fixtures=scripts/release/release-alerts-fixtures
-docs_line='Only the docs failed, usually because the docs site deploy failed. Re-run the docs job once that deploy passes.'
+docs_line='Next: re-run the docs job once the docs site deploy passes.'
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fails=0
@@ -104,29 +104,29 @@ for pair in 'publish.yml|Publish to npm' 'publish-flutter.yml|Publish to pub.dev
 done
 
 check rn-1.3.0-a1 alert 'React Native 1.3.0 release failed' \
-  'has:❌' 'slack-has:*React Native 1.3.0 release failed* (attempt 1)' 'has:Not published to npm.' \
-  'has:Native x86_64-apple-ios' "slack-has:<$rn_runbook|Runbook>" "slack-has:<$runs/45204698592|View run>" \
-  'slack-has:ISSUE_LINK' "lacks:$docs_line" 'lacks:Result'
+  'has:❌' 'slack-has:❌ *React Native 1.3.0 release failed*' 'has:Not published to npm.' \
+  'has:Native x86_64-apple-ios' "slack-has:<$runs/45204698592|View run> · <$rn_runbook|Open runbook> · ISSUE_LINK" \
+  "lacks:$docs_line" 'lacks:Result' 'lacks:(attempt'
 check rn-1.4.0-a1 alert 'React Native 1.4.0 release failed' \
   'body-has:**Failed job:** `Android build react-native`' 'slack-has:Failed job: `Android build react-native`' \
-  'has:(attempt 1)' "has:$runs/47462003269" "body-has:[Runbook]($rn_runbook)" \
-  "body-has:[View run]($runs/47462003269)" 'body-lacks:ISSUE_LINK' \
+  'lacks:(attempt' "has:$runs/47462003269" \
+  "body-has:[View run]($runs/47462003269) · [Open runbook]($rn_runbook)" 'body-lacks:ISSUE_LINK' \
   'lacks:Result' 'lacks:react-native-floor' 'lacks:Publish to npm' "lacks:$docs_line"
 check rn-1.4.0-a2 resolve 'React Native 1.4.0 release failed' \
   'has:✅' 'slack-has:*React Native 1.4.0 released* (attempt 2)' 'has:Live on npm.' \
   'slack-has:Live on npm. ISSUE_LINK is closed.' "slack-has:<$runs/47462003269|View run>" \
-  'lacks:Runbook' 'lacks:failed' 'lacks:Failed'
+  'lacks:runbook' 'lacks:failed' 'lacks:Failed'
 check rn-1.5.0-a1 alert 'React Native 1.5.0 release failed' \
   'has:⚠️' 'has:React Native 1.5.0 published, docs failed' 'has:The package is live on npm.' "has:$docs_line"
 check ios-1.2.0-a1 alert 'iOS 1.2.0 release failed' \
   'has:iOS 1.2.0 published, docs failed' 'has:live on the Swift Package Manager mirror' \
-  "has:$docs_line" "slack-has:<$ios_runbook|Runbook>"
+  "has:$docs_line" "slack-has:<$ios_runbook|Open runbook>"
 check ios-1.2.0-a2 resolve 'iOS 1.2.0 release failed' 'has:Live on the Swift Package Manager mirror.'
 check flutter-1.5.0-a1 alert 'Flutter 1.5.0 release failed' \
-  'has:Not published to pub.dev.' 'has:`Build, seal, and check the package`' "slack-has:<$flutter_runbook|Runbook>"
+  'has:Not published to pub.dev.' 'has:`Build, seal, and check the package`' "slack-has:<$flutter_runbook|Open runbook>"
 check release-please-failed alert 'Release Please failed on main' \
   'slack-has:❌ *Release Please failed on main*' 'has:A release PR, tag, or publish run may be missing.' \
-  "slack-has:<$rp_runbook|Runbook>" 'has:`Release PRs and publish dispatch`'
+  "slack-has:<$rp_runbook|Open runbook>" 'has:`Release PRs and publish dispatch`'
 
 mode='.jobs |= map(if .name == "Decide the run mode" then'
 step='.steps |= map(if .name == "Say this run only checks" then'
@@ -138,12 +138,12 @@ check mode-job-missing alert 'React Native 1.3.0 release failed' \
   'has:Not published to npm.' 'lacks:Failed job' 'lacks:none reported'
 variant mode-step-renamed rn-1.4.0-a1 . "$mode $step .name = \"Renamed\" else . end) else . end)"
 check mode-step-renamed alert 'React Native 1.4.0 release failed' \
-  'has:⚠️' 'has:React Native 1.4.0 release needs a check' "has:The run mode couldn't be read."
+  'has:⚠️' 'has:React Native 1.4.0 release status unclear' "has:The run mode couldn't be read."
 # A successful run that would resolve if the mode job or step went unchecked
 variant mode-job-failed rn-1.4.0-a2 . "$mode .conclusion = \"failure\" else . end)"
 check mode-job-failed alert 'React Native 1.4.0 release failed' 'has:Decide the run mode'
 variant mode-step-failed rn-1.4.0-a2 . "$mode $step .conclusion = \"failure\" else . end) else . end)"
-check mode-step-failed alert 'React Native 1.4.0 release failed' 'has:needs a check'
+check mode-step-failed alert 'React Native 1.4.0 release failed' 'has:status unclear' 'has:(attempt 2)'
 variant docs-and-other rn-1.5.0-a1 . '.jobs |= map(if .name == "Publish to npm" then .conclusion = "failure" else . end)'
 check docs-and-other alert 'React Native 1.5.0 release failed' \
   'has:React Native 1.5.0 release stopped at the publish step' 'has:Check whether it reached npm.' \

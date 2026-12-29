@@ -92,19 +92,22 @@ jobs:
               # Job names can hold commas, so the join adds the separators itself
               jobs=$(printf '%s\n' "$failed" | jq -Rrs 'split("\n") | map(select(. != "") | "`\(.)`") | join(", ")')
               [ "$(printf '%s\n' "$failed" | wc -l)" -gt 1 ] || label='Failed job:'
-              md_links="[Runbook]($runbook_url) · [View run]($run_url)"
-              slack_links="<$runbook_url|Runbook> · <$run_url|View run> · ISSUE_LINK"
+              md_links="[View run]($run_url) · [Open runbook]($runbook_url)"
+              slack_links="<$run_url|View run> · <$runbook_url|Open runbook> · ISSUE_LINK"
             else
               md_links="[View run]($run_url)"
               slack_links="<$run_url|View run>"
             fi
+            # The attempt matters only when this release failed before
+            local tries=''
+            [ "$attempt" -le 1 ] || tries=" (attempt $attempt)"
             {
-              printf '%s **%s** (attempt %s)\n\n%s\n\n' "$icon" "$heading" "$attempt" "$detail"
+              printf '%s **%s**%s\n\n%s\n\n' "$icon" "$heading" "$tries" "$detail"
               [ -z "$jobs" ] || printf '**%s** %s\n\n' "$label" "$jobs"
               printf '%s\n' "$md_links"
             } > "$RUNNER_TEMP/$action-body.md"
             {
-              printf '%s *%s* (attempt %s)\n' "$icon" "$heading" "$attempt" | esc
+              printf '%s *%s*%s\n' "$icon" "$heading" "$tries" | esc
               printf '%s%s\n' "$(printf '%s' "$detail" | esc)" "${sentence:+ $sentence}"
               [ -z "$jobs" ] || printf '%s %s\n' "$label" "$jobs" | esc
               printf '%s\n' "$slack_links"
@@ -156,7 +159,7 @@ jobs:
                   success)
                     if [ "$failed" = 'Release the docs' ]; then
                       post alert '⚠️' "$release published, docs failed" \
-                        "The package is live on $registry. Only the docs failed, usually because the docs site deploy failed. Re-run the docs job once that deploy passes."
+                        "The package is live on $registry."$'\n'"Next: re-run the docs job once the docs site deploy passes."
                     fi
                     post alert '⚠️' "$release published, but the release didn't finish" \
                       "The package is live on $registry."
@@ -186,7 +189,7 @@ jobs:
                   fi
                   alert_for_publish
                   ;;
-                *) post alert '⚠️' "$release release needs a check" \
+                *) post alert '⚠️' "$release release status unclear" \
                      "The run mode couldn't be read. Check whether it was published to $registry." ;;
               esac
               ;;
@@ -278,7 +281,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if [ "$ALERT_RESULT" != success ]; then
-            text="⚠️ *${TITLE_PREFIX}Release alerts couldn't check a release run*"$'\n'"The run may have failed without an alert. Check it directly."$'\n'"<$WATCHED_URL|Watched run> · <$WATCHER_URL|Watcher run>"
+            text="⚠️ *${TITLE_PREFIX}Release alerts couldn't check a release run*"$'\n'"The run may have failed without an alert. Check it directly."$'\n'"<$WATCHED_URL|View watched run> · <$WATCHER_URL|View watcher run>"
             PAYLOAD=$(jq -cn --arg text "$text" '{text: $text, unfurl_links: false, unfurl_media: false}')
           fi
           if ! code=$(curl -sS --fail-with-body -o "$RUNNER_TEMP/slack.out" -w '%{http_code}' \
